@@ -900,7 +900,7 @@ export default function App() {
                   <label className="field-label">สคริปต์ภาษาไทย</label>
                   <textarea className="script-area" value={script} onChange={event => setScript(event.target.value)} placeholder="วางบทพูดทั้งหมดได้ในครั้งเดียว ไม่ต้องแบ่งบรรทัดเอง" />
                   <label className="field-label">ความยาวข้อความ</label>
-                  <Segmented options={[[\'short\', \'สั้น\'], [\'medium\', \'ปานกลาง\'], [\'long\', \'ยาว\']]} value={settings.subtitleLength ?? \'medium\'} onChange={value => changeSetting(\'subtitleLength\', value as ProjectSettings[\'subtitleLength\'])} />
+                  <Segmented options={[["short", "สั้น"], ["medium", "ปานกลาง"], ["long", "ยาว"]]} value={settings.subtitleLength ?? "medium"} onChange={value => changeSetting("subtitleLength", value as ProjectSettings["subtitleLength"])} />
                   <label className="compact-button"><FileText /> นำเข้า .txt<input type="file" accept=".txt,text/plain" onChange={event => event.target.files?.[0] && void importScriptFile(event.target.files[0])} /></label>
                   <button className="primary full-button" onClick={generateFromScript}><WandSparkles /> สร้างเวลาโดยประมาณ</button>
                   <small className="notice">เวลากำหนดโดยประมาณจากความยาวข้อความ ไม่ใช่การจัดตำแหน่งคำด้วย AI</small>
