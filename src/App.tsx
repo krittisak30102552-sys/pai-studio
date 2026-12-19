@@ -297,6 +297,9 @@ export default function App() {
       setError('กรุณาวางบทพูดก่อนสร้างไทม์ไลน์')
       return
     }
+    if (subtitles.length > 0 && !window.confirm('การสร้างคำบรรยายใหม่จะเขียนทับคำบรรยายใน Timeline ปัจจุบัน คุณยังสามารถกด Undo เพื่อย้อนกลับได้ ต้องการดำเนินการต่อหรือไม่?')) {
+      return
+    }
 
     await ensureSubtitleFont(settings.subtitleStyle)
     const measurementCanvas = document.createElement('canvas')
@@ -310,25 +313,103 @@ export default function App() {
     const lengthRatio = settings.subtitleLength === 'short'
       ? 0.58
       : settings.subtitleLength === 'long' ? 0.8 : 0.7
-    const segments = segmentScriptText(script, {
-      maxWidthPx: 1080 * lengthRatio,
-      fontSizePx: settings.subtitleStyle.fontSize,
-      measureText: value => measurementContext.measureText(value).width,
-    })
-    if (!segments.length) {
+    const measured = (value: string) => {
+      const width = measurementContext.measureText(value).width
+      return Number.isFinite(width) ? width : 0
+    }
+    const segments = settings.autoSplitSubtitles === false
+      ? [{
+          text: script.replace(/^\uFEFF/, '').trim(),
+          sourceStart: script.search(/\S|$/u),
+          sourceEnd: script.replace(/^\uFEFF/, '').trimEnd().length,
+          graphemeCount: Array.from(script.trim()).length,
+          measuredWidth: measured(script.trim()),
+        }]
+      : segmentScriptText(script, {
+          maxWidthPx: 1080 * lengthRatio,
+          fontSizePx: settings.subtitleStyle.fontSize,
+          measureText: measured,
+          preserveEnglishTerms: settings.preserveEnglishTerms !== false,
+          preserveNumbersAndUnits: settings.preserveNumbersAndUnits !== false,
+        })
+
+    if (!segments.length || !segments.some(segment => segment.text.trim())) {
       setError('ไม่พบข้อความที่สามารถสร้างคำบรรยายได้')
       return
     }
 
-    const sourceDuration = narrationDuration > 0 ? narrationDuration : duration > 0 ? duration : 10
-    const estimated = estimateSubtitles(segments.map(segment => segment.text), sourceDuration)
-      .map((caption, index) => ({
-        ...caption,
+    const audioFile = media.narration ?? media.video
+    let audioAnalysis: ReturnType<typeof analyzePcmSamples> | null = null
+    let analysisFailure = ''
+
+    if (audioFile) {
+      try {
+        const AudioContextConstructor = window.AudioContext
+          ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        if (!AudioContextConstructor) throw new Error('เบราว์เซอร์ไม่มี Web Audio API')
+        const audioContext = new AudioContextConstructor()
+        try {
+          const encoded = await audioFile.arrayBuffer()
+          const decoded = await audioContext.decodeAudioData(encoded.slice(0))
+          const channels = Array.from({ length: decoded.numberOfChannels }, (_, channel) =>
+            decoded.getChannelData(channel).slice()
+          )
+          audioAnalysis = analyzePcmSamples(channels, decoded.sampleRate, {
+            windowMs: 25,
+            mergeGapMs: 150,
+            minimumSpeechMs: 80,
+            edgePaddingMs: 45,
+          })
+        } finally {
+          await audioContext.close().catch(() => undefined)
+        }
+      } catch (error) {
+        analysisFailure = error instanceof Error ? error.message : 'ไม่สามารถอ่านข้อมูลเสียงได้'
+      }
+    } else {
+      analysisFailure = 'ยังไม่ได้เลือกไฟล์เสียงหรือวิดีโอ'
+    }
+
+    const audioTimed = audioAnalysis?.speechRanges.length
+      ? alignSegmentsToSpeech(segments, audioAnalysis)
+      : []
+    let generated: Subtitle[]
+
+    if (audioTimed.length === segments.length) {
+      generated = audioTimed.map((caption, index) => ({
+        id: uid(),
+        text: caption.text,
+        start: caption.start,
+        end: caption.end,
+        estimated: true,
+        timingSource: 'audio-assisted',
         sourceStart: segments[index].sourceStart,
         sourceEnd: segments[index].sourceEnd,
       }))
-    updateSubtitles(estimated)
-    setSelectedSubtitle(estimated[0]?.id ?? null)
+      setAudioTimingStatus(
+        'ประมาณจังหวะจากเสียง: พบช่วงเสียงที่มีพลังงาน ' + audioAnalysis!.speechRanges.length +
+        ' ช่วง ใช้ RMS จากไฟล์ ' + (media.narration ? 'เสียงพากย์' : 'วิดีโอต้นฉบับ') +
+        ' (ไม่ได้รู้จำคำพูด)'
+      )
+    } else {
+      const sourceDuration = audioAnalysis?.duration && audioAnalysis.duration > 0
+        ? audioAnalysis.duration
+        : narrationDuration > 0 ? narrationDuration : duration > 0 ? duration : 10
+      generated = estimateSubtitles(segments.map(segment => segment.text), sourceDuration)
+        .map((caption, index) => ({
+          ...caption,
+          timingSource: 'text-estimate',
+          sourceStart: segments[index].sourceStart,
+          sourceEnd: segments[index].sourceEnd,
+        }))
+      const reason = audioAnalysis && audioAnalysis.speechRanges.length === 0
+        ? 'ไม่พบช่วงเสียงที่ชัดเจน'
+        : analysisFailure || 'ไม่สามารถจัดแนวช่วงเสียงได้'
+      setAudioTimingStatus(reason + ' จึงประมาณเวลาจากความยาวข้อความแทน')
+    }
+
+    updateSubtitles(generated)
+    setSelectedSubtitle(generated[0]?.id ?? null)
     setError('')
   }
 
