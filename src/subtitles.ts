@@ -1,15 +1,211 @@
 import type { Subtitle } from './types'
 
-export const uid = (): string => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
+export const uid = (): string => crypto.randomUUID?.() ?? `${Date.now()}-${'0.5672551214540876'}`
+
+export interface ScriptSegment {
+  text: string
+  sourceStart: number
+  sourceEnd: number
+  graphemeCount: number
+  measuredWidth: number
+}
+
+export interface ScriptSegmentationOptions {
+  maxWidthPx?: number
+  fontSizePx?: number
+  measureText?: (text: string) => number
+}
+
+type SegmentItem = { segment: string; index: number; isWordLike?: boolean }
+type SegmenterLike = { segment(input: string): Iterable<SegmentItem> }
+type SegmenterCtor = new (locales?: string | string[], options?: { granularity: 'word' | 'grapheme' }) => SegmenterLike
+
+function getSegmenter(granularity: 'word' | 'grapheme'): SegmenterLike | null {
+  const Segmenter = (Intl as unknown as { Segmenter?: SegmenterCtor }).Segmenter
+  if (!Segmenter) return null
+  try {
+    return new Segmenter('th', { granularity })
+  } catch {
+    return null
+  }
+}
+
+function fallbackGraphemes(text: string): string[] {
+  const codePoints = Array.from(text)
+  const result: string[] = []
+  for (const point of codePoints) {
+    if (result.length && (/\\p{M}/u.test(point) || point === '\\u200d' || result[result.length - 1].endsWith('\\u200d'))) {
+      result[result.length - 1] += point
+    } else {
+      result.push(point)
+    }
+  }
+  return result
+}
+
+function graphemes(text: string): string[] {
+  const segmenter = getSegmenter('grapheme')
+  return segmenter
+    ? Array.from(segmenter.segment(text), item => item.segment)
+    : fallbackGraphemes(text)
+}
+
+function segmentPlainText(text: string, offset: number): SegmentItem[] {
+  const segmenter = getSegmenter('word')
+  if (segmenter) {
+    return Array.from(segmenter.segment(text), item => ({
+      segment: item.segment,
+      index: item.index + offset,
+      isWordLike: item.isWordLike ?? false,
+    }))
+  }
+  let cursor = offset
+  return fallbackGraphemes(text).map(segment => {
+    const item = { segment, index: cursor, isWordLike: !/^\\s+$/u.test(segment) && /[\\p{L}\\p{N}]/u.test(segment) }
+    cursor += segment.length
+    return item
+  })
+}
+
+function tokenizeScript(text: string): SegmentItem[] {
+  // Keep common product/game names, Latin phrases, and number-plus-unit tokens intact.
+  const protectedPattern = /Blox\\s+Fruits|TikTok\\s+Shop|T\\d+\\s*\\+\\s*\\d+|\\d+(?:[,.]\\d+)?\\s*(?:บาท|FPS|p)(?=$|[\\s,.;!?])/gi
+  const result: SegmentItem[] = []
+  let cursor = 0
+  for (const match of text.matchAll(protectedPattern)) {
+    const value = match[0]
+    const index = match.index ?? cursor
+    if (index > cursor) result.push(...segmentPlainText(text.slice(cursor, index), cursor))
+    result.push({ segment: value, index, isWordLike: true })
+    cursor = index + value.length
+  }
+  if (cursor < text.length) result.push(...segmentPlainText(text.slice(cursor), cursor))
+  return result
+}
+
+function countGraphemes(text: string): number {
+  return graphemes(text).length
+}
+
+function fallbackMeasure(text: string, fontSize: number): number {
+  return graphemes(text).reduce((width, cluster) => {
+    if (/^[\\s]+$/u.test(cluster)) return width + fontSize * 0.28
+    if (/[\\u0e00-\\u0e7f]/u.test(cluster)) return width + fontSize * 0.92
+    if (/[A-Z]/u.test(cluster)) return width + fontSize * 0.62
+    return width + fontSize * 0.55
+  }, 0)
+}
+
+/**
+ * Split one unformatted script into readable phrases using Thai word boundaries
+ * and actual measured text width when a browser canvas measurer is supplied.
+ * Joining the returned text preserves the trimmed source content exactly.
+ */
+export function segmentScriptText(input: string, options: ScriptSegmentationOptions = {}): ScriptSegment[] {
+  const normalized = input.replace(/^\\uFEFF/, '').replace(/\\r\\n?/g, '\\n')
+  const leadingTrim = normalized.search(/\\S|$/u)
+  const source = normalized.trim()
+  if (!source) return []
+
+  const fontSize = Number.isFinite(options.fontSizePx) && (options.fontSizePx ?? 0) > 0
+    ? options.fontSizePx as number
+    : 72
+  const maxWidth = Number.isFinite(options.maxWidthPx) && (options.maxWidthPx ?? 0) > 0
+    ? options.maxWidthPx as number
+    : 864
+  const measure = options.measureText ?? ((value: string) => fallbackMeasure(value, fontSize))
+  const tokens = tokenizeScript(source)
+  const segments: ScriptSegment[] = []
+  let current = ''
+  let currentStart = 0
+  let currentEnd = 0
+  let pendingWhitespace = ''
+  let pendingStart = 0
+  let pendingEnd = 0
+
+  const flush = () => {
+    if (!current) return
+    segments.push({
+      text: current,
+      sourceStart: leadingTrim + currentStart,
+      sourceEnd: leadingTrim + currentEnd,
+      graphemeCount: countGraphemes(current),
+      measuredWidth: measure(current.trim()),
+    })
+    current = ''
+  }
+
+  for (const token of tokens) {
+    const value = token.segment
+    const start = token.index
+    const end = start + value.length
+    if (/^\\s+$/u.test(value)) {
+      if (!pendingWhitespace) pendingStart = start
+      pendingWhitespace += value
+      pendingEnd = end
+      continue
+    }
+
+    const prefix = pendingWhitespace
+    const candidate = current + prefix + value
+    const candidateWidth = measure(candidate.trim())
+    const shouldBreak = Boolean(current.trim()) && Boolean(token.isWordLike) && candidateWidth > maxWidth
+
+    if (shouldBreak) {
+      flush()
+      current = prefix + value
+      currentStart = prefix ? pendingStart : start
+      currentEnd = end
+    } else {
+      if (!current) currentStart = prefix ? pendingStart : start
+      current += prefix + value
+      currentEnd = end
+    }
+    pendingWhitespace = ''
+    pendingStart = 0
+    pendingEnd = 0
+  }
+
+  if (pendingWhitespace) {
+    if (!current) {
+      current = pendingWhitespace
+      currentStart = pendingStart
+    } else {
+      current += pendingWhitespace
+    }
+    currentEnd = pendingEnd
+  }
+  flush()
+  return segments.filter(item => item.text.trim().length > 0)
+}
+
+/** Split a selected caption at the nearest Thai word boundary, never by UTF-16 unit. */
+export function splitTextAtWordBoundary(text: string): [string, string] | null {
+  const tokens = tokenizeScript(text)
+  const boundaries: number[] = []
+  for (let index = 0; index < tokens.length - 1; index++) {
+    const token = tokens[index]
+    const next = tokens[index + 1]
+    if (token.isWordLike && next && next.index > 0) boundaries.push(next.index)
+  }
+  if (!boundaries.length) return null
+  const midpoint = text.length / 2
+  const splitAt = boundaries.reduce((best, value) =>
+    Math.abs(value - midpoint) < Math.abs(best - midpoint) ? value : best
+  )
+  const first = text.slice(0, splitAt).trim()
+  const second = text.slice(splitAt).trim()
+  return first && second ? [first, second] : null
+}
 
 export function splitScriptLines(text: string): string[] {
-  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
+  return text.replace(/^\\uFEFF/, '').replace(/\\r\\n/g, '\\n').split('\\n')
     .map(line => line.trim())
     .filter(Boolean)
 }
 
 export function estimateSubtitles(lines: string[], duration: number): Subtitle[] {
-  const textWeight = lines.map(line => Array.from(line).length)
+  const textWeight = lines.map(line => countGraphemes(line))
   const total = textWeight.reduce((sum, count) => sum + count, 0) || 1
   let cursor = 0
   return lines.map((text, index) => {
@@ -23,17 +219,17 @@ export function estimateSubtitles(lines: string[], duration: number): Subtitle[]
 }
 
 export function parseSrt(input: string): Subtitle[] {
-  const normalized = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim()
+  const normalized = input.replace(/^\\uFEFF/, '').replace(/\\r\\n/g, '\\n').trim()
   if (!normalized) return []
   const subtitles: Subtitle[] = []
-  normalized.split(/\n{2,}/).forEach(block => {
-    const lines = block.split('\n')
-    const timeLine = lines.find(line => /\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->/.test(line))
+  normalized.split(/\\n{2,}/).forEach(block => {
+    const lines = block.split('\\n')
+    const timeLine = lines.find(line => /\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3}\\s*-->/.test(line))
     const timeIndex = timeLine ? lines.indexOf(timeLine) : -1
     if (!timeLine || timeIndex < 0) return
-    const match = timeLine.match(/(\d{1,2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{3})/)
+    const match = timeLine.match(/(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3})\\s*-->\\s*(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3})/)
     if (!match) return
-    const text = lines.slice(timeIndex + 1).join('\n').trim()
+    const text = lines.slice(timeIndex + 1).join('\\n').trim()
     if (!text) return
     subtitles.push({ id: uid(), text, start: srtTime(match[1]), end: srtTime(match[2]), estimated: false })
   })
@@ -42,8 +238,8 @@ export function parseSrt(input: string): Subtitle[] {
 
 export function parseTranscript(input: string): Subtitle[] {
   const subtitles: Subtitle[] = []
-  input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach(line => {
-    const match = line.trim().match(/^\s*\[([0-9]+(?:\.[0-9]+)?)\s*-\s*([0-9]+(?:\.[0-9]+)?)\]\s*(.*)$/)
+  input.replace(/^\\uFEFF/, '').replace(/\\r\\n/g, '\\n').split('\\n').forEach(line => {
+    const match = line.trim().match(/^\\s*\\[([0-9]+(?:\\.[0-9]+)?)\\s*-\\s*([0-9]+(?:\\.[0-9]+)?)\\]\\s*(.*)$/)
     if (match) subtitles.push({ id: uid(), text: match[3].trim(), start: Number(match[1]), end: Number(match[2]), estimated: false })
   })
   return subtitles
