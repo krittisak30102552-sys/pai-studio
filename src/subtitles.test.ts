@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimateSubtitles, formatSrtTime, parseSrt, parseTranscript, splitScriptLines, validateSubtitles } from './subtitles'
+import { estimateSubtitles, formatSrtTime, parseSrt, parseTranscript, segmentThaiScript, splitScriptLines, validateSubtitles, wrapTextByWidth } from './subtitles'
 
 describe('ระบบซับไตเติลภาษาไทย', () => {
   it('แยกบรรทัดและเก็บคำไทยเดิมทุกคำ', () => {
@@ -38,5 +38,19 @@ describe('ระบบซับไตเติลภาษาไทย', () => {
     ])
     expect(validation.overlaps).toContain('2')
     expect(validation.invalid).toContain('2')
+  })
+  it('แบ่งบทพูดภาษาไทยที่ไม่มีการขึ้นบรรทัดใหม่โดยเก็บต้นฉบับครบ', () => {
+    const source = 'ใครที่เล่น Blox Fruits อยู่แล้วกำลังมองหาของแบบนี้วันนี้เรามีสินค้ามาแนะนำให้ทุกคน'
+    const segments = segmentThaiScript(source, 18, value => Array.from(value).length)
+    expect(segments.length).toBeGreaterThan(1)
+    expect(segments.map(item => item.text).join('')).toBe(source)
+    expect(segments.every(item => item.sourceEnd > item.sourceStart)).toBe(true)
+    expect(segments.every(item => item.graphemeCount > 0)).toBe(true)
+  })
+
+  it('wrap ข้อความโดยไม่แยก Thai Grapheme Cluster', () => {
+    const lines = wrapTextByWidth('กิ๊บติดผมสีสวย', 4, value => Array.from(value).length)
+    expect(lines.join('')).toBe('กิ๊บติดผมสีสวย')
+    expect(lines.every(line => !/[่้๊๋์]$/u.test(line))).toBe(true)
   })
 })
