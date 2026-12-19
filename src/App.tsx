@@ -124,8 +124,11 @@ export default function App() {
         musicName: media.music?.name,
         imageBlobs: Object.fromEntries(overlays.flatMap(overlay => overlay.file ? [[overlay.id, overlay.file]] : [])),
       }
-      saveProject(saved)
-        .then(() => setProjects(current => [saved, ...current.filter(item => item.id !== saved.id)].sort((a, b) => b.updatedAt - a.updatedAt)))
+      saveProjectWithRelinkFallback(saved)
+        .then(result => {
+          setProjects(current => [result.project, ...current.filter(item => item.id !== result.project.id)].sort((a, b) => b.updatedAt - a.updatedAt))
+          if (!result.mediaStored) setError('พื้นที่จัดเก็บไม่พอสำหรับไฟล์สื่อ ระบบบันทึกข้อมูลโปรเจกต์แล้ว แต่ต้องเลือกไฟล์ต้นฉบับใหม่เมื่อเปิดโปรเจกต์ครั้งถัดไป')
+        })
         .catch(() => setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ'))
     }, 700)
     return () => window.clearTimeout(timer)
@@ -168,6 +171,24 @@ export default function App() {
     setMediaUrl(kind, files[0])
   }
 
+  async function saveProjectWithRelinkFallback(project: SavedProject): Promise<{ project: SavedProject; mediaStored: boolean }> {
+    try {
+      await saveProject(project)
+      return { project, mediaStored: true }
+    } catch {
+      const metadataOnly: SavedProject = {
+        ...project,
+        videoBlob: undefined,
+        narrationBlob: undefined,
+        musicBlob: undefined,
+        overlays: project.overlays.map(overlay => ({ ...overlay, url: '', file: undefined })),
+        imageBlobs: undefined,
+      }
+      await saveProject(metadataOnly)
+      return { project: metadataOnly, mediaStored: false }
+    }
+  }
+
   function buildProjectSnapshot(): SavedProject {
     return {
       id: projectId,
@@ -190,8 +211,9 @@ export default function App() {
   async function persistCurrentProject(): Promise<void> {
     const saved = buildProjectSnapshot()
     try {
-      await saveProject(saved)
-      setProjects(current => [saved, ...current.filter(item => item.id !== saved.id)].sort((a, b) => b.updatedAt - a.updatedAt))
+      const result = await saveProjectWithRelinkFallback(saved)
+      setProjects(current => [result.project, ...current.filter(item => item.id !== result.project.id)].sort((a, b) => b.updatedAt - a.updatedAt))
+      if (!result.mediaStored) setError('พื้นที่จัดเก็บไม่พอสำหรับไฟล์สื่อ ระบบบันทึกข้อมูลโปรเจกต์แล้ว แต่ต้องเลือกไฟล์ต้นฉบับใหม่เมื่อเปิดโปรเจกต์ครั้งถัดไป')
     } catch {
       setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ')
     }
