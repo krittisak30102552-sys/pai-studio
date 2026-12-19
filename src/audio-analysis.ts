@@ -219,3 +219,97 @@ export function alignSegmentsToSpeech(
     }
   })
 }
+
+/**
+ * Fallback for video containers that cannot be passed to decodeAudioData().
+ * Plays a temporary local video element through an analyser with its output muted
+ * by a zero-gain node, sampling real audio energy without uploading the media.
+ */
+export async function analyzeVideoAudioTrack(
+  videoUrl: string,
+  onProgress?: (currentTime: number, duration: number) => void,
+): Promise<AudioAnalysisResult> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    throw new Error('การวิเคราะห์เสียงจากวิดีโอต้องทำงานในเบราว์เซอร์')
+  }
+
+  const AudioContextConstructor = window.AudioContext
+    ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AudioContextConstructor) throw new Error('เบราว์เซอร์ไม่มี Web Audio API')
+
+  const context = new AudioContextConstructor()
+  const video = document.createElement('video')
+  const analyser = context.createAnalyser()
+  const silentGain = context.createGain()
+  const timeDomain = new Float32Array(analyser.fftSize)
+  const rmsSamples: number[] = []
+  const sampleWindowSeconds = 0.025
+  let lastSampleTime = -sampleWindowSeconds
+  let lastProgressTime = -1
+  let source: MediaElementAudioSourceNode | null = null
+
+  try {
+    video.preload = 'auto'
+    video.playsInline = true
+    video.muted = false
+    video.volume = 1
+    video.src = videoUrl
+    video.load()
+
+    analyser.fftSize = 2048
+    analyser.smoothingTimeConstant = 0
+    silentGain.gain.value = 0
+
+    source = context.createMediaElementSource(video)
+    source.connect(analyser)
+    analyser.connect(silentGain)
+    silentGain.connect(context.destination)
+
+    const resumePromise = context.resume()
+    const playPromise = video.play()
+    await Promise.all([resumePromise, playPromise])
+
+    const duration = Number.isFinite(video.duration) ? video.duration : 0
+    if (!(duration > 0)) throw new Error('ไม่สามารถอ่านความยาววิดีโอได้')
+
+    while (!video.ended && !video.error) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      const currentTime = Math.max(0, finite(video.currentTime, 0))
+
+      if (currentTime - lastSampleTime >= sampleWindowSeconds) {
+        analyser.getFloatTimeDomainData(timeDomain)
+        let sumSquares = 0
+        for (const sample of timeDomain) {
+          const value = finite(sample, 0)
+          sumSquares += value * value
+        }
+        rmsSamples.push(Math.sqrt(sumSquares / Math.max(1, timeDomain.length)))
+        lastSampleTime = currentTime
+      }
+
+      if (currentTime - lastProgressTime >= 0.25) {
+        onProgress?.(currentTime, duration)
+        lastProgressTime = currentTime
+      }
+    }
+
+    if (video.error) throw new Error('เบราว์เซอร์ไม่สามารถอ่านแทร็กเสียงในวิดีโอนี้ได้')
+    onProgress?.(duration, duration)
+
+    const sampleRate = 1 / sampleWindowSeconds
+    return analyzePcmSamples([Float32Array.from(rmsSamples)], sampleRate, {
+      windowMs: 25,
+      mergeGapMs: 150,
+      minimumSpeechMs: 80,
+      edgePaddingMs: 45,
+    })
+  } finally {
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    source?.disconnect()
+    analyser.disconnect()
+    silentGain.disconnect()
+    await context.close().catch(() => undefined)
+  }
+}
