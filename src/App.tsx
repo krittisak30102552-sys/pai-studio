@@ -1241,9 +1241,10 @@ export default function App() {
               <div className="overlay-list">
                 {overlays.map(overlay => (
                   <div className="overlay-row" key={overlay.id}>
-                    <img src={overlay.url} alt="" />
+                    {overlay.url ? <img src={overlay.url} alt="" /> : <span className="overlay-placeholder"><ImagePlus /></span>}
                     <div>
                       <b>{overlay.name}</b>
+                      {!overlay.url && <small>ไฟล์ภาพไม่ได้สำรองไว้ — เลือกภาพต้นฉบับใหม่จากแท็บสื่อ</small>}
                       <div className="mini-time">
                         <input type="number" step="0.1" value={overlay.start} onChange={event => setOverlays(items => items.map(item => item.id === overlay.id ? { ...item, start: Number(event.target.value) } : item))} />
                         <input type="number" step="0.1" value={overlay.end} onChange={event => setOverlays(items => items.map(item => item.id === overlay.id ? { ...item, end: Number(event.target.value) } : item))} />
