@@ -9,7 +9,7 @@ import {
 import type { FitMode, ImageOverlay, ProjectSettings, Subtitle } from './types'
 import {
   estimateSubtitles, formatSrtTime, formatTime, parseSrt, parseTranscript,
-  splitScriptLines, uid, validateSubtitles
+  segmentThaiScript, splitScriptLines, uid, validateSubtitles, wrapTextByWidth
 } from './subtitles'
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
 
@@ -20,7 +20,7 @@ const defaultSettings: ProjectSettings = {
   lengthPolicy: 'freeze', longVideoPolicy: 'trim', safeZone: false,
   subtitleMode: 'script',
   subtitleStyle: {
-    fontFamily: 'Kanit', fontSize: 58, fontWeight: 800, color: '#ffffff',
+    fontFamily: 'Kanit', fontSize: 72, fontWeight: 800, color: '#ffffff',
     outlineColor: '#111111', outline: 8, shadow: 7, background: false,
     backgroundOpacity: 0.7, x: 50, y: 82, alignment: 'center',
     lineSpacing: 1.12, opacity: 1,
@@ -188,13 +188,23 @@ export default function App() {
   }
 
   function generateFromScript() {
-    const lines = splitScriptLines(script)
-    if (!lines.length) {
+    if (!script.trim()) {
       setError('กรุณาพิมพ์หรือนำเข้าสคริปต์ก่อนสร้างไทม์ไลน์')
       return
     }
-    const sourceDuration = media.narration ? duration : duration || 10
-    updateSubtitles(estimateSubtitles(lines, sourceDuration))
+    const measureCanvas = document.createElement('canvas')
+    const measureContext = measureCanvas.getContext('2d')
+    if (!measureContext) {
+      setError('เบราว์เซอร์ไม่สามารถวัดขนาดข้อความได้')
+      return
+    }
+    measureContext.font = '800 72px Kanit, "Noto Sans Thai", sans-serif'
+    const segments = segmentThaiScript(script, 864, value => measureContext.measureText(value).width)
+    if (!segments.length) {
+      setError('ไม่สามารถแบ่งบทพูดได้ กรุณาตรวจสอบข้อความต้นฉบับ')
+      return
+    }
+    updateSubtitles(estimateSubtitles(segments.map(segment => segment.text), duration || 10))
   }
 
   async function importScriptFile(file: File) {
@@ -559,36 +569,31 @@ export default function App() {
 
   function drawCaption(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, text: string, settings: ProjectSettings) {
     const style = settings.subtitleStyle
-    const maxWidth = canvas.width * 0.82
+    const scale = canvas.width / 1080
+    const maxWidth = canvas.width * 0.8
     ctx.save()
-    ctx.font = `${style.fontWeight} ${Math.round(style.fontSize * canvas.width / 360)}px ${style.fontFamily}, sans-serif`
+    ctx.font = `${style.fontWeight} ${Math.max(1, style.fontSize * scale)}px ${style.fontFamily}, "Noto Sans Thai", sans-serif`
     ctx.textAlign = style.alignment
     ctx.textBaseline = 'middle'
-    ctx.lineWidth = style.outline * canvas.width / 360
+    ctx.lineWidth = Math.max(0, style.outline * scale)
     ctx.strokeStyle = style.outlineColor
     ctx.fillStyle = style.color
     ctx.shadowColor = 'rgba(0,0,0,.8)'
-    ctx.shadowBlur = style.shadow * canvas.width / 360
-    ctx.globalAlpha = style.opacity
-
-    const words = text.split('')
-    const lines: string[] = []
-    let line = ''
-    words.forEach(char => {
-      const candidate = line + char
-      if (ctx.measureText(candidate).width > maxWidth && line) {
-        lines.push(line)
-        line = char
-      } else line = candidate
-    })
-    if (line) lines.push(line)
-    const lineHeight = style.fontSize * style.lineSpacing * canvas.width / 360
+    ctx.shadowBlur = Math.max(0, style.shadow * scale)
+    ctx.globalAlpha = Math.min(1, Math.max(0, style.opacity))
+    const lines = wrapTextByWidth(text, maxWidth, value => ctx.measureText(value).width)
+    const lineHeight = style.fontSize * scale * style.lineSpacing
     const x = canvas.width * style.x / 100
     const y = canvas.height * style.y / 100
-    if (style.background) {
-      ctx.fillStyle = `rgba(0,0,0,${style.backgroundOpacity})`
-      const widest = Math.max(...lines.map(item => ctx.measureText(item).width))
-      ctx.fillRect(x - widest / 2 - 24, y - lines.length * lineHeight / 2 - 16, widest + 48, lines.length * lineHeight + 32)
+    const widths = lines.map(item => ctx.measureText(item).width)
+    const widest = Math.max(0, ...widths)
+    const left = style.alignment === 'left' ? x : style.alignment === 'right' ? x - widest : x - widest / 2
+    if (style.background && widest > 0) {
+      ctx.save()
+      ctx.shadowBlur = 0
+      ctx.fillStyle = `rgba(0,0,0,${Math.min(1, Math.max(0, style.backgroundOpacity))})`
+      ctx.fillRect(left - 24 * scale, y - lines.length * lineHeight / 2 - 16 * scale, widest + 48 * scale, lines.length * lineHeight + 32 * scale)
+      ctx.restore()
     }
     ctx.fillStyle = style.color
     lines.forEach((item, index) => {
@@ -598,7 +603,6 @@ export default function App() {
     })
     ctx.restore()
   }
-
   function HomeScreen({
     projects, createProject, restoreProject, renameProject, deleteProject,
   }: {
@@ -993,12 +997,12 @@ export default function App() {
                 style={{
                   left: `${settings.subtitleStyle.x}%`, top: `${settings.subtitleStyle.y}%`,
                   color: settings.subtitleStyle.color, fontFamily: settings.subtitleStyle.fontFamily,
-                  fontSize: `${settings.subtitleStyle.fontSize / 12}%`, fontWeight: settings.subtitleStyle.fontWeight,
-                  WebkitTextStroke: `${settings.subtitleStyle.outline}px ${settings.subtitleStyle.outlineColor}`,
+                  fontSize: `${settings.subtitleStyle.fontSize / 1080 * 100}cqw`, fontWeight: settings.subtitleStyle.fontWeight,
+                  WebkitTextStroke: `${settings.subtitleStyle.outline / 1080 * 100}cqw ${settings.subtitleStyle.outlineColor}`,
                   textAlign: settings.subtitleStyle.alignment, opacity: settings.subtitleStyle.opacity,
                   lineHeight: settings.subtitleStyle.lineSpacing,
                   background: settings.subtitleStyle.background ? `rgba(0,0,0,${settings.subtitleStyle.backgroundOpacity})` : 'transparent',
-                  textShadow: `0 ${settings.subtitleStyle.shadow}px ${settings.subtitleStyle.shadow * 2}px rgba(0,0,0,.8)`,
+                  textShadow: `0 ${settings.subtitleStyle.shadow / 1080 * 100}cqw ${settings.subtitleStyle.shadow / 1080 * 200}cqw rgba(0,0,0,.8)`,
                 }}>{activeSubtitle.text}</div>
             )}
             {settings.cta.enabled && currentTime >= settings.cta.start && currentTime <= settings.cta.end && (
