@@ -11,7 +11,7 @@ import {
   estimateSubtitles, formatSrtTime, formatTime, parseSrt, parseTranscript,
   segmentScriptText, splitTextAtWordBoundary, uid, validateSubtitles
 } from './subtitles'
-import { analyzePcmSamples, alignSegmentsToSpeech } from './audio-analysis'
+import { analyzePcmSamples, alignSegmentsToSpeech, analyzeVideoAudioTrack } from './audio-analysis'
 import { drawSubtitle, ensureSubtitleFont, getSubtitleAnimationState, getSubtitleFont, wrapSubtitleText } from './subtitle-renderer'
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
 
@@ -304,6 +304,16 @@ export default function App() {
       return
     }
 
+    let videoAudioError = ''
+    const videoAudioAnalysisPromise = !media.narration && media.video && mediaUrls.video
+      ? analyzeVideoAudioTrack(mediaUrls.video, (time, total) => {
+          setAudioTimingStatus('กำลังประมาณจังหวะจากเสียงวิดีโอ ' + formatTime(time) + ' / ' + formatTime(total))
+        }).catch(error => {
+          videoAudioError = error instanceof Error ? error.message : 'อ่านแทร็กเสียงในวิดีโอไม่ได้'
+          return null
+        })
+      : null
+
     await ensureSubtitleFont(settings.subtitleStyle)
     const measurementCanvas = document.createElement('canvas')
     const measurementContext = measurementCanvas.getContext('2d')
@@ -341,18 +351,17 @@ export default function App() {
       return
     }
 
-    const audioFile = media.narration ?? media.video
     let audioAnalysis: ReturnType<typeof analyzePcmSamples> | null = null
     let analysisFailure = ''
 
-    if (audioFile) {
+    if (media.narration) {
       try {
         const AudioContextConstructor = window.AudioContext
           ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
         if (!AudioContextConstructor) throw new Error('เบราว์เซอร์ไม่มี Web Audio API')
         const audioContext = new AudioContextConstructor()
         try {
-          const encoded = await audioFile.arrayBuffer()
+          const encoded = await media.narration.arrayBuffer()
           const decoded = await audioContext.decodeAudioData(encoded.slice(0))
           const channels = Array.from({ length: decoded.numberOfChannels }, (_, channel) =>
             decoded.getChannelData(channel).slice()
@@ -367,8 +376,11 @@ export default function App() {
           await audioContext.close().catch(() => undefined)
         }
       } catch (error) {
-        analysisFailure = error instanceof Error ? error.message : 'ไม่สามารถอ่านข้อมูลเสียงได้'
+        analysisFailure = error instanceof Error ? error.message : 'ไม่สามารถอ่านข้อมูลเสียงพากย์ได้'
       }
+    } else if (videoAudioAnalysisPromise) {
+      audioAnalysis = await videoAudioAnalysisPromise
+      if (!audioAnalysis) analysisFailure = videoAudioError || 'ไม่สามารถอ่านแทร็กเสียงในวิดีโอได้'
     } else {
       analysisFailure = 'ยังไม่ได้เลือกไฟล์เสียงหรือวิดีโอ'
     }
@@ -1104,7 +1116,7 @@ export default function App() {
                   </div>
                   <label className="field-label">การกำหนดเวลา</label>
                   <div className="warning">ประมาณจังหวะจากเสียง (Web Audio RMS) ใช้ไฟล์เสียงพากย์ก่อน หากไม่มีจะลองใช้เสียงในวิดีโอเมื่อเบราว์เซอร์อ่านได้</div>
-                  <small className="notice">ระบบตรวจจับพลังงานเสียงและช่วงเงียบ ไม่ได้รู้จำคำพูด จึงเป็นเวลาโดยประมาณ และสามารถแก้ไขได้ภายหลัง</small>
+                  <small className="notice">ระบบตรวจจับพลังงานเสียงและช่วงเงียบ ไม่ได้รู้จำคำพูด หากใช้เสียงวิดีโอจะเล่นวิดีโอแบบปิดเสียงระหว่างวิเคราะห์ จึงเป็นเวลาโดยประมาณและแก้ไขได้ภายหลัง</small>
                   <small className="notice">{audioTimingStatus}</small>
                   <label className="compact-button"><FileText /> นำเข้า .txt<input type="file" accept=".txt,text/plain" onChange={event => event.target.files?.[0] && void importScriptFile(event.target.files[0])} /></label>
                   <button className="primary full-button" onClick={() => void generateFromScript()}><WandSparkles /> สร้างคำบรรยายอัตโนมัติ</button>
