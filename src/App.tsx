@@ -9,8 +9,9 @@ import {
 import type { FitMode, ImageOverlay, ProjectSettings, Subtitle } from './types'
 import {
   estimateSubtitles, formatSrtTime, formatTime, parseSrt, parseTranscript,
-  splitScriptLines, uid, validateSubtitles
+  segmentScriptText, splitTextAtWordBoundary, uid, validateSubtitles
 } from './subtitles'
+import { drawSubtitle, ensureSubtitleFont, getSubtitleFont, wrapSubtitleText } from './subtitle-renderer'
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
 
 const defaultSettings: ProjectSettings = {
@@ -18,11 +19,11 @@ const defaultSettings: ProjectSettings = {
   videoScale: 1, videoX: 0, videoY: 0, muteOriginal: true,
   originalVolume: 0.6, narrationVolume: 1, musicVolume: 0.25,
   lengthPolicy: 'freeze', longVideoPolicy: 'trim', safeZone: false,
-  subtitleMode: 'script',
+  subtitleMode: 'script', subtitleLength: 'medium',
   subtitleStyle: {
-    fontFamily: 'Kanit', fontSize: 58, fontWeight: 800, color: '#ffffff',
-    outlineColor: '#111111', outline: 8, shadow: 7, background: false,
-    backgroundOpacity: 0.7, x: 50, y: 82, alignment: 'center',
+    fontFamily: 'Kanit', fontSize: 72, fontWeight: 800, color: '#ffffff',
+    outlineColor: '#000000', outline: 6, shadow: 4, background: false,
+    backgroundOpacity: 0.7, x: 50, y: 72, alignment: 'center',
     lineSpacing: 1.12, opacity: 1,
   },
   cta: { enabled: false, text: 'พิกัดสินค้าอยู่ในตะกร้า', x: 50, y: 14, color: '#fff20a', start: 0, end: 5 },
@@ -43,6 +44,7 @@ export default function App() {
   const [media, setMedia] = useState<Record<MediaKind, File | null>>({ video: null, narration: null, music: null })
   const [mediaUrls, setMediaUrls] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
   const [duration, setDuration] = useState(0)
+  const [narrationDuration, setNarrationDuration] = useState(0)
   const [currentTime, setCurrentTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [activeTab, setActiveTab] = useState<'media' | 'text' | 'style' | 'effects' | 'export'>('media')
@@ -94,6 +96,10 @@ export default function App() {
   }, [settings.muteOriginal, settings.originalVolume])
 
   useEffect(() => {
+    void ensureSubtitleFont(settings.subtitleStyle)
+  }, [settings.subtitleStyle.fontFamily, settings.subtitleStyle.fontSize, settings.subtitleStyle.fontWeight])
+
+  useEffect(() => {
     if (screen !== 'editor' || !media.video && !media.narration && !script) return
     const timer = window.setTimeout(() => {
       saveProject({
@@ -106,6 +112,14 @@ export default function App() {
   }, [settings, subtitles, overlays, script, projectName, media, screen])
 
   const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime <= caption.end)
+  const previewSubtitleText = useMemo(() => {
+    if (!activeSubtitle) return ''
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')
+    if (!context) return activeSubtitle.text
+    context.font = getSubtitleFont(settings.subtitleStyle, 1080)
+    return wrapSubtitleText(context, activeSubtitle.text, 1080 * 0.8).join('\n')
+  }, [activeSubtitle?.id, activeSubtitle?.text, settings.subtitleStyle])
   const validation = useMemo(() => validateSubtitles(subtitles), [subtitles])
 
   function setMediaUrl(kind: MediaKind, file: File) {
@@ -118,6 +132,7 @@ export default function App() {
       return
     }
     if (mediaUrls[kind]) URL.revokeObjectURL(mediaUrls[kind])
+    if (kind === 'narration') setNarrationDuration(0)
     const url = URL.createObjectURL(file)
     setMedia(prev => ({ ...prev, [kind]: file }))
     setMediaUrls(prev => ({ ...prev, [kind]: url }))
@@ -138,6 +153,7 @@ export default function App() {
     setMedia({ video: null, narration: null, music: null })
     setMediaUrls({ video: '', narration: '', music: '' })
     setDuration(0)
+    setNarrationDuration(0)
     setCurrentTime(0)
     setScreen('editor')
   }
@@ -162,6 +178,7 @@ export default function App() {
       narration: project.narrationBlob ? URL.createObjectURL(project.narrationBlob) : '',
       music: project.musicBlob ? URL.createObjectURL(project.musicBlob) : '',
     })
+    setNarrationDuration(0)
     setScreen('editor')
   }
 
@@ -187,14 +204,44 @@ export default function App() {
     setSubtitles(next)
   }
 
-  function generateFromScript() {
-    const lines = splitScriptLines(script)
-    if (!lines.length) {
-      setError('กรุณาพิมพ์หรือนำเข้าสคริปต์ก่อนสร้างไทม์ไลน์')
+  async function generateFromScript() {
+    if (!script.trim()) {
+      setError('กรุณาวางบทพูดก่อนสร้างไทม์ไลน์')
       return
     }
-    const sourceDuration = media.narration ? duration : duration || 10
-    updateSubtitles(estimateSubtitles(lines, sourceDuration))
+
+    await ensureSubtitleFont(settings.subtitleStyle)
+    const measurementCanvas = document.createElement('canvas')
+    const measurementContext = measurementCanvas.getContext('2d')
+    if (!measurementContext) {
+      setError('เบราว์เซอร์ไม่สามารถวัดขนาดข้อความได้')
+      return
+    }
+
+    measurementContext.font = getSubtitleFont(settings.subtitleStyle, 1080)
+    const lengthRatio = settings.subtitleLength === 'short'
+      ? 0.58
+      : settings.subtitleLength === 'long' ? 0.8 : 0.7
+    const segments = segmentScriptText(script, {
+      maxWidthPx: 1080 * lengthRatio,
+      fontSizePx: settings.subtitleStyle.fontSize,
+      measureText: value => measurementContext.measureText(value).width,
+    })
+    if (!segments.length) {
+      setError('ไม่พบข้อความที่สามารถสร้างคำบรรยายได้')
+      return
+    }
+
+    const sourceDuration = narrationDuration > 0 ? narrationDuration : duration > 0 ? duration : 10
+    const estimated = estimateSubtitles(segments.map(segment => segment.text), sourceDuration)
+      .map((caption, index) => ({
+        ...caption,
+        sourceStart: segments[index].sourceStart,
+        sourceEnd: segments[index].sourceEnd,
+      }))
+    updateSubtitles(estimated)
+    setSelectedSubtitle(estimated[0]?.id ?? null)
+    setError('')
   }
 
   async function importScriptFile(file: File) {
