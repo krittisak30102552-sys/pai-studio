@@ -1069,10 +1069,18 @@ export default function App() {
                   <label className="field-label">สคริปต์ภาษาไทย</label>
                   <textarea className="script-area" value={script} onChange={event => setScript(event.target.value)} placeholder="วางบทพูดทั้งหมดได้ในครั้งเดียว ไม่ต้องแบ่งบรรทัดเอง" />
                   <label className="field-label">ความยาวข้อความ</label>
-                  <Segmented options={[["short", "สั้น"], ["medium", "ปานกลาง"], ["long", "ยาว"]]} value={settings.subtitleLength ?? "medium"} onChange={value => changeSetting("subtitleLength", value as ProjectSettings["subtitleLength"])} />
+                  <Segmented options={[[ "short", "สั้น" ], [ "medium", "ปานกลาง" ], [ "long", "ยาว" ]]} value={settings.subtitleLength ?? "medium"} onChange={value => changeSetting("subtitleLength", value as ProjectSettings["subtitleLength"])} />
+                  <div className="option-block">
+                    <label className="toggle-row"><span>แบ่งข้อความอัตโนมัติ</span><input type="checkbox" checked={settings.autoSplitSubtitles !== false} onChange={event => changeSetting('autoSplitSubtitles', event.target.checked)} /></label>
+                    <label className="toggle-row"><span>รักษาคำศัพท์ภาษาอังกฤษ</span><input type="checkbox" checked={settings.preserveEnglishTerms !== false} onChange={event => changeSetting('preserveEnglishTerms', event.target.checked)} /></label>
+                    <label className="toggle-row"><span>รักษาตัวเลขและหน่วย</span><input type="checkbox" checked={settings.preserveNumbersAndUnits !== false} onChange={event => changeSetting('preserveNumbersAndUnits', event.target.checked)} /></label>
+                  </div>
+                  <label className="field-label">การกำหนดเวลา</label>
+                  <div className="warning">ประมาณจังหวะจากเสียง (Web Audio RMS) ใช้ไฟล์เสียงพากย์ก่อน หากไม่มีจะลองใช้เสียงในวิดีโอเมื่อเบราว์เซอร์อ่านได้</div>
+                  <small className="notice">ระบบตรวจจับพลังงานเสียงและช่วงเงียบ ไม่ได้รู้จำคำพูด จึงเป็นเวลาโดยประมาณ และสามารถแก้ไขได้ภายหลัง</small>
+                  <small className="notice">{audioTimingStatus}</small>
                   <label className="compact-button"><FileText /> นำเข้า .txt<input type="file" accept=".txt,text/plain" onChange={event => event.target.files?.[0] && void importScriptFile(event.target.files[0])} /></label>
-                  <button className="primary full-button" onClick={generateFromScript}><WandSparkles /> สร้างเวลาโดยประมาณ</button>
-                  <small className="notice">เวลากำหนดโดยประมาณจากความยาวข้อความ ไม่ใช่การจัดตำแหน่งคำด้วย AI</small>
+                  <button className="primary full-button" onClick={() => void generateFromScript()}><WandSparkles /> สร้างคำบรรยายอัตโนมัติ</button>
                 </>
               )}
               {settings.subtitleMode === 'srt' && (
