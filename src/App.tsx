@@ -640,12 +640,25 @@ export default function App() {
     const connectElement = (element: HTMLMediaElement, volume: number) => {
       const source = audioContext.createMediaElementSource(element)
       const gain = audioContext.createGain()
-      gain.gain.value = volume
+      gain.gain.value = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0))
       source.connect(gain).connect(destination)
+      return source
     }
+    let exportNarration: HTMLAudioElement | null = null
+    let exportMusic: HTMLAudioElement | null = null
     if (!settings.muteOriginal) connectElement(exportVideo, settings.originalVolume)
-    if (narrationRef.current && mediaUrls.narration) connectElement(narrationRef.current, settings.narrationVolume)
-    if (musicRef.current && mediaUrls.music) connectElement(musicRef.current, settings.musicVolume)
+    if (mediaUrls.narration) {
+      exportNarration = document.createElement('audio')
+      exportNarration.src = mediaUrls.narration
+      exportNarration.preload = 'auto'
+      connectElement(exportNarration, settings.narrationVolume)
+    }
+    if (mediaUrls.music) {
+      exportMusic = document.createElement('audio')
+      exportMusic.src = mediaUrls.music
+      exportMusic.preload = 'auto'
+      connectElement(exportMusic, settings.musicVolume)
+    }
 
     const canvasStream = canvas.captureStream(settings.fps)
     const stream = new MediaStream([...canvasStream.getVideoTracks(), ...destination.stream.getAudioTracks()])
@@ -682,17 +695,24 @@ export default function App() {
         setExporting(false)
       }
       stream.getTracks().forEach(track => track.stop())
+      exportVideo.pause()
+      exportNarration?.pause()
+      exportMusic?.pause()
+      exportVideo.removeAttribute('src')
+      exportNarration?.removeAttribute('src')
+      exportMusic?.removeAttribute('src')
       void audioContext.close()
     }
 
     const effectiveDuration = Math.max(duration, 0.1)
     exportVideo.currentTime = 0
-    if (narrationRef.current) narrationRef.current.currentTime = 0
-    if (musicRef.current) musicRef.current.currentTime = 0
+    if (exportNarration) exportNarration.currentTime = 0
+    if (exportMusic) exportMusic.currentTime = 0
     recorder.start(250)
+    await audioContext.resume()
     await exportVideo.play()
-    if (narrationRef.current) await narrationRef.current.play().catch(() => undefined)
-    if (musicRef.current) await musicRef.current.play().catch(() => undefined)
+    if (exportNarration) await exportNarration.play().catch(() => undefined)
+    if (exportMusic) await exportMusic.play().catch(() => undefined)
     const start = performance.now()
     const imageElements = await Promise.all(overlays.map(async overlay => {
       const image = new Image()
@@ -757,8 +777,8 @@ export default function App() {
       else {
         recorder.stop()
         exportVideo.pause()
-        narrationRef.current?.pause()
-        musicRef.current?.pause()
+        exportNarration?.pause()
+        exportMusic?.pause()
       }
     }
     requestAnimationFrame(drawFrame)
