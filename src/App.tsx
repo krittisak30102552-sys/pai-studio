@@ -44,6 +44,7 @@ export default function App() {
   const [script, setScript] = useState('')
   const [overlays, setOverlays] = useState<ImageOverlay[]>([])
   const [media, setMedia] = useState<Record<MediaKind, File | null>>({ video: null, narration: null, music: null })
+  const [missingMediaNames, setMissingMediaNames] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
   const [mediaUrls, setMediaUrls] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
   const [duration, setDuration] = useState(0)
   const [narrationDuration, setNarrationDuration] = useState(0)
@@ -153,6 +154,7 @@ export default function App() {
     }
     if (mediaUrls[kind]) URL.revokeObjectURL(mediaUrls[kind])
     if (kind === 'narration') setNarrationDuration(0)
+    setMissingMediaNames(prev => ({ ...prev, [kind]: '' }))
     const url = URL.createObjectURL(file)
     setMedia(prev => ({ ...prev, [kind]: file }))
     setMediaUrls(prev => ({ ...prev, [kind]: url }))
@@ -175,6 +177,9 @@ export default function App() {
       videoBlob: media.video ?? undefined,
       narrationBlob: media.narration ?? undefined,
       musicBlob: media.music ?? undefined,
+      videoName: media.video?.name,
+      narrationName: media.narration?.name,
+      musicName: media.music?.name,
       imageBlobs: Object.fromEntries(overlays.flatMap(overlay => overlay.file ? [[overlay.id, overlay.file]] : [])),
     }
   }
@@ -225,6 +230,7 @@ export default function App() {
     setScript('')
     setOverlays([])
     setMedia({ video: null, narration: null, music: null })
+    setMissingMediaNames({ video: '', narration: '', music: '' })
     setMediaUrls({ video: '', narration: '', music: '' })
     setDuration(0)
     setNarrationDuration(0)
@@ -257,9 +263,9 @@ export default function App() {
       url: overlay.file ? URL.createObjectURL(overlay.file) : '',
     })))
     setMedia({
-      video: project.videoBlob ? new File([project.videoBlob], 'วิดีโอที่บันทึกไว้', { type: project.videoBlob.type }) : null,
-      narration: project.narrationBlob ? new File([project.narrationBlob], 'เสียงบรรยายที่บันทึกไว้', { type: project.narrationBlob.type }) : null,
-      music: project.musicBlob ? new File([project.musicBlob], 'เพลงที่บันทึกไว้', { type: project.musicBlob.type }) : null,
+      video: project.videoBlob ? new File([project.videoBlob], project.videoName ?? 'วิดีโอที่บันทึกไว้', { type: project.videoBlob.type }) : null,
+      narration: project.narrationBlob ? new File([project.narrationBlob], project.narrationName ?? 'เสียงบรรยายที่บันทึกไว้', { type: project.narrationBlob.type }) : null,
+      music: project.musicBlob ? new File([project.musicBlob], project.musicName ?? 'เพลงที่บันทึกไว้', { type: project.musicBlob.type }) : null,
     })
     setMediaUrls({
       video: project.videoBlob ? URL.createObjectURL(project.videoBlob) : '',
@@ -267,6 +273,11 @@ export default function App() {
       music: project.musicBlob ? URL.createObjectURL(project.musicBlob) : '',
     })
     setNarrationDuration(0)
+    setMissingMediaNames({
+      video: !project.videoBlob ? project.videoName ?? '' : '',
+      narration: !project.narrationBlob ? project.narrationName ?? '' : '',
+      music: !project.musicBlob ? project.musicName ?? '' : '',
+    })
     setAudioTimingStatus('โหลดโปรเจกต์แล้ว')
     setActiveTab('media')
     setMobileSheetOpen(false)
