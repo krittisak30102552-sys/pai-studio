@@ -1,6 +1,6 @@
 import type { Subtitle } from './types'
 
-export const uid = (): string => crypto.randomUUID?.() ?? `${Date.now()}-${'0.5672551214540876'}`
+export const uid = (): string => crypto.randomUUID?.() ?? String(Date.now()) + '-' + String(Math.random())
 
 export interface ScriptSegment {
   text: string
@@ -34,7 +34,7 @@ function fallbackGraphemes(text: string): string[] {
   const codePoints = Array.from(text)
   const result: string[] = []
   for (const point of codePoints) {
-    if (result.length && (/\\p{M}/u.test(point) || point === '\\u200d' || result[result.length - 1].endsWith('\\u200d'))) {
+    if (result.length && (/\p{M}/u.test(point) || point === '\u200d' || result[result.length - 1].endsWith('\u200d'))) {
       result[result.length - 1] += point
     } else {
       result.push(point)
@@ -61,7 +61,7 @@ function segmentPlainText(text: string, offset: number): SegmentItem[] {
   }
   let cursor = offset
   return fallbackGraphemes(text).map(segment => {
-    const item = { segment, index: cursor, isWordLike: !/^\\s+$/u.test(segment) && /[\\p{L}\\p{N}]/u.test(segment) }
+    const item = { segment, index: cursor, isWordLike: !/^\s+$/u.test(segment) && /[\p{L}\p{N}]/u.test(segment) }
     cursor += segment.length
     return item
   })
@@ -69,7 +69,7 @@ function segmentPlainText(text: string, offset: number): SegmentItem[] {
 
 function tokenizeScript(text: string): SegmentItem[] {
   // Keep common product/game names, Latin phrases, and number-plus-unit tokens intact.
-  const protectedPattern = /Blox\\s+Fruits|TikTok\\s+Shop|T\\d+\\s*\\+\\s*\\d+|\\d+(?:[,.]\\d+)?\\s*(?:บาท|FPS|p)(?=$|[\\s,.;!?])/gi
+  const protectedPattern = /Blox\s+Fruits|TikTok\s+Shop|T\d+\s*\+\s*\d+|\d+(?:[,.]\d+)?\s*(?:บาท|FPS|p)(?=$|[\s,.;!?])/gi
   const result: SegmentItem[] = []
   let cursor = 0
   for (const match of text.matchAll(protectedPattern)) {
@@ -89,8 +89,8 @@ function countGraphemes(text: string): number {
 
 function fallbackMeasure(text: string, fontSize: number): number {
   return graphemes(text).reduce((width, cluster) => {
-    if (/^[\\s]+$/u.test(cluster)) return width + fontSize * 0.28
-    if (/[\\u0e00-\\u0e7f]/u.test(cluster)) return width + fontSize * 0.92
+    if (/^\s+$/u.test(cluster)) return width + fontSize * 0.28
+    if (/[\u0e00-\u0e7f]/u.test(cluster)) return width + fontSize * 0.92
     if (/[A-Z]/u.test(cluster)) return width + fontSize * 0.62
     return width + fontSize * 0.55
   }, 0)
@@ -102,8 +102,8 @@ function fallbackMeasure(text: string, fontSize: number): number {
  * Joining the returned text preserves the trimmed source content exactly.
  */
 export function segmentScriptText(input: string, options: ScriptSegmentationOptions = {}): ScriptSegment[] {
-  const normalized = input.replace(/^\\uFEFF/, '').replace(/\\r\\n?/g, '\\n')
-  const leadingTrim = normalized.search(/\\S|$/u)
+  const normalized = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const leadingTrim = normalized.search(/\S|$/u)
   const source = normalized.trim()
   if (!source) return []
 
@@ -139,7 +139,7 @@ export function segmentScriptText(input: string, options: ScriptSegmentationOpti
     const value = token.segment
     const start = token.index
     const end = start + value.length
-    if (/^\\s+$/u.test(value)) {
+    if (/^\s+$/u.test(value)) {
       if (!pendingWhitespace) pendingStart = start
       pendingWhitespace += value
       pendingEnd = end
@@ -199,7 +199,7 @@ export function splitTextAtWordBoundary(text: string): [string, string] | null {
 }
 
 export function splitScriptLines(text: string): string[] {
-  return text.replace(/^\\uFEFF/, '').replace(/\\r\\n/g, '\\n').split('\\n')
+  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
     .map(line => line.trim())
     .filter(Boolean)
 }
@@ -219,17 +219,17 @@ export function estimateSubtitles(lines: string[], duration: number): Subtitle[]
 }
 
 export function parseSrt(input: string): Subtitle[] {
-  const normalized = input.replace(/^\\uFEFF/, '').replace(/\\r\\n/g, '\\n').trim()
+  const normalized = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim()
   if (!normalized) return []
   const subtitles: Subtitle[] = []
-  normalized.split(/\\n{2,}/).forEach(block => {
-    const lines = block.split('\\n')
-    const timeLine = lines.find(line => /\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3}\\s*-->/.test(line))
+  normalized.split(/\n{2,}/).forEach(block => {
+    const lines = block.split('\n')
+    const timeLine = lines.find(line => /\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->/.test(line))
     const timeIndex = timeLine ? lines.indexOf(timeLine) : -1
     if (!timeLine || timeIndex < 0) return
-    const match = timeLine.match(/(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3})\\s*-->\\s*(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3})/)
+    const match = timeLine.match(/(\d{1,2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{3})/)
     if (!match) return
-    const text = lines.slice(timeIndex + 1).join('\\n').trim()
+    const text = lines.slice(timeIndex + 1).join('\n').trim()
     if (!text) return
     subtitles.push({ id: uid(), text, start: srtTime(match[1]), end: srtTime(match[2]), estimated: false })
   })
@@ -238,8 +238,8 @@ export function parseSrt(input: string): Subtitle[] {
 
 export function parseTranscript(input: string): Subtitle[] {
   const subtitles: Subtitle[] = []
-  input.replace(/^\\uFEFF/, '').replace(/\\r\\n/g, '\\n').split('\\n').forEach(line => {
-    const match = line.trim().match(/^\\s*\\[([0-9]+(?:\\.[0-9]+)?)\\s*-\\s*([0-9]+(?:\\.[0-9]+)?)\\]\\s*(.*)$/)
+  input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach(line => {
+    const match = line.trim().match(/^\s*\[([0-9]+(?:\.[0-9]+)?)\s*-\s*([0-9]+(?:\.[0-9]+)?)\]\s*(.*)$/)
     if (match) subtitles.push({ id: uid(), text: match[3].trim(), start: Number(match[1]), end: Number(match[2]), estimated: false })
   })
   return subtitles
@@ -257,7 +257,7 @@ export function formatSrtTime(seconds: number): string {
   const m = Math.floor((safe % 3600) / 60)
   const s = Math.floor(safe % 60)
   const ms = Math.round((safe - Math.floor(safe)) * 1000)
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`
+  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + ',' + String(ms).padStart(3, '0')
 }
 
 export function formatTime(seconds: number): string {
@@ -265,7 +265,7 @@ export function formatTime(seconds: number): string {
   const m = Math.floor(safe / 60)
   const s = Math.floor(safe % 60)
   const cs = Math.floor((safe % 1) * 100)
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(cs).padStart(2, '0')
 }
 
 export function validateSubtitles(subtitles: Subtitle[]) {
