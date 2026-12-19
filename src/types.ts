@@ -42,6 +42,7 @@ export interface ProjectSettings {
   longVideoPolicy: 'trim' | 'keep'
   safeZone: boolean
   subtitleMode: SubtitleMode
+  subtitleLength?: 'short' | 'medium' | 'long'
   subtitleStyle: {
     fontFamily: string
     fontSize: number
