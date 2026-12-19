@@ -7,6 +7,8 @@ export interface Subtitle {
   start: number
   end: number
   estimated?: boolean
+  sourceStart?: number
+  sourceEnd?: number
 }
 
 export interface ImageOverlay {
