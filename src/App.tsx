@@ -11,7 +11,8 @@ import {
   estimateSubtitles, formatSrtTime, formatTime, parseSrt, parseTranscript,
   segmentScriptText, splitTextAtWordBoundary, uid, validateSubtitles
 } from './subtitles'
-import { drawSubtitle, ensureSubtitleFont, getSubtitleFont, wrapSubtitleText } from './subtitle-renderer'
+import { analyzePcmSamples, alignSegmentsToSpeech } from './audio-analysis'
+import { drawSubtitle, ensureSubtitleFont, getSubtitleAnimationState, getSubtitleFont, wrapSubtitleText } from './subtitle-renderer'
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
 
 const defaultSettings: ProjectSettings = {
@@ -20,6 +21,7 @@ const defaultSettings: ProjectSettings = {
   originalVolume: 0.6, narrationVolume: 1, musicVolume: 0.25,
   lengthPolicy: 'freeze', longVideoPolicy: 'trim', safeZone: false,
   subtitleMode: 'script', subtitleLength: 'medium',
+  autoSplitSubtitles: true, preserveEnglishTerms: true, preserveNumbersAndUnits: true,
   subtitleStyle: {
     fontFamily: 'Kanit', fontSize: 72, fontWeight: 800, color: '#ffffff',
     outlineColor: '#000000', outline: 6, shadow: 4, background: false,
@@ -45,6 +47,7 @@ export default function App() {
   const [mediaUrls, setMediaUrls] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
   const [duration, setDuration] = useState(0)
   const [narrationDuration, setNarrationDuration] = useState(0)
+  const [audioTimingStatus, setAudioTimingStatus] = useState('พร้อมประมาณจังหวะจากเสียงพากย์')
   const [currentTime, setCurrentTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [activeTab, setActiveTab] = useState<'media' | 'text' | 'style' | 'effects' | 'export'>('media')
@@ -60,6 +63,8 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const narrationRef = useRef<HTMLAudioElement>(null)
   const musicRef = useRef<HTMLAudioElement>(null)
+  const exportRecorderRef = useRef<MediaRecorder | null>(null)
+  const exportCancelRequestedRef = useRef(false)
 
   useEffect(() => {
     listProjects().then(setProjects).catch(() => setProjects([]))
@@ -100,16 +105,27 @@ export default function App() {
   }, [settings.subtitleStyle.fontFamily, settings.subtitleStyle.fontSize, settings.subtitleStyle.fontWeight])
 
   useEffect(() => {
-    if (screen !== 'editor' || !media.video && !media.narration && !script) return
+    if (screen !== 'editor') return
     const timer = window.setTimeout(() => {
-      saveProject({
-        id: projectId, name: projectName, updatedAt: Date.now(), settings, subtitles, overlays, script,
-        videoBlob: media.video ?? undefined, narrationBlob: media.narration ?? undefined, musicBlob: media.music ?? undefined,
+      const saved: SavedProject = {
+        id: projectId,
+        name: projectName,
+        updatedAt: Date.now(),
+        settings,
+        subtitles,
+        overlays: overlays.map(overlay => ({ ...overlay, url: '' })),
+        script,
+        videoBlob: media.video ?? undefined,
+        narrationBlob: media.narration ?? undefined,
+        musicBlob: media.music ?? undefined,
         imageBlobs: Object.fromEntries(overlays.flatMap(overlay => overlay.file ? [[overlay.id, overlay.file]] : [])),
-      }).catch(() => undefined)
-    }, 1200)
+      }
+      saveProject(saved)
+        .then(() => setProjects(current => [saved, ...current.filter(item => item.id !== saved.id)].sort((a, b) => b.updatedAt - a.updatedAt)))
+        .catch(() => setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ'))
+    }, 700)
     return () => window.clearTimeout(timer)
-  }, [settings, subtitles, overlays, script, projectName, media, screen])
+  }, [projectId, settings, subtitles, overlays, script, projectName, media, screen])
 
   const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime <= caption.end)
   const previewSubtitleText = useMemo(() => {
