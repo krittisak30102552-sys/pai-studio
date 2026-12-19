@@ -128,14 +128,18 @@ export default function App() {
   }, [projectId, settings, subtitles, overlays, script, projectName, media, screen])
 
   const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime <= caption.end)
+  const activeSubtitleStyle = activeSubtitle?.style ?? settings.subtitleStyle
+  const previewAnimation = activeSubtitle
+    ? getSubtitleAnimationState(settings.captionAnimation, currentTime - activeSubtitle.start)
+    : { scale: 1, opacity: 1, offsetY: 0 }
   const previewSubtitleText = useMemo(() => {
     if (!activeSubtitle) return ''
     const canvas = document.createElement('canvas')
     const context = canvas.getContext('2d')
     if (!context) return activeSubtitle.text
-    context.font = getSubtitleFont(settings.subtitleStyle, 1080)
+    context.font = getSubtitleFont(activeSubtitleStyle, 1080)
     return wrapSubtitleText(context, activeSubtitle.text, 1080 * 0.8).join('\n')
-  }, [activeSubtitle?.id, activeSubtitle?.text, settings.subtitleStyle])
+  }, [activeSubtitle?.id, activeSubtitle?.text, activeSubtitleStyle])
   const validation = useMemo(() => validateSubtitles(subtitles), [subtitles])
 
   function setMediaUrl(kind: MediaKind, file: File) {
@@ -682,7 +686,7 @@ export default function App() {
       })
 
       const caption = subtitles.find(item => time >= item.start && time <= item.end)
-      if (caption) drawSubtitle(ctx!, canvas, caption.text, settings)
+      if (caption) drawSubtitle(ctx!, canvas, caption.text, settings, time - caption.start, caption.style)
       if (settings.cta.enabled && time >= settings.cta.start && time <= settings.cta.end) {
         ctx!.save()
         ctx!.font = `800 ${Math.round(canvas.width * 0.038)}px Kanit, sans-serif`
@@ -711,6 +715,20 @@ export default function App() {
     anchor.href = exportResult.url
     anchor.download = exportResult.name
     anchor.click()
+  }
+
+  function resetSubtitleStyle() {
+    setSettings(prev => ({ ...prev, subtitleStyle: { ...defaultSettings.subtitleStyle } }))
+    updateSubtitles(subtitles.map(caption => ({ ...caption, style: undefined })))
+  }
+
+  function applySubtitleStyleToAll() {
+    if (!subtitles.length) {
+      setError('ยังไม่มีคำบรรยายให้ใช้สไตล์')
+      return
+    }
+    updateSubtitles(subtitles.map(caption => ({ ...caption, style: { ...settings.subtitleStyle } })))
+    setError('ใช้สไตล์ปัจจุบันกับคำบรรยายทั้งหมดแล้ว')
   }
 
   function changeSetting<K extends keyof ProjectSettings>(key: K, value: ProjectSettings[K]) {
@@ -893,7 +911,7 @@ export default function App() {
     )
   }
 
-  function SubtitleStyle({ settings, setSettings }: { settings: ProjectSettings; setSettings: React.Dispatch<React.SetStateAction<ProjectSettings>> }) {
+  function SubtitleStyle({ settings, setSettings, onReset, onApplyAll }: { settings: ProjectSettings; setSettings: React.Dispatch<React.SetStateAction<ProjectSettings>>; onReset: () => void; onApplyAll: () => void }) {
     const style = settings.subtitleStyle
     const change = (key: keyof ProjectSettings['subtitleStyle'], value: string | number | boolean) =>
       setSettings(prev => ({ ...prev, subtitleStyle: { ...prev.subtitleStyle, [key]: value } }))
@@ -921,6 +939,8 @@ export default function App() {
         <select value={settings.captionAnimation} onChange={event => setSettings(prev => ({ ...prev, captionAnimation: event.target.value as ProjectSettings['captionAnimation'] }))}>
           <option value="none">ไม่มี</option><option value="fade">ค่อยๆปรากฏ</option><option value="pop">เด้งขึ้น</option><option value="bounce">กระดอน</option><option value="slideUp">เลื่อนขึ้น</option><option value="slideDown">เลื่อนลง</option><option value="zoom">ซูมเข้า</option>
         </select>
+        <button className="secondary full-button" onClick={onReset}>รีเซ็ตสไตล์ข้อความ</button>
+        <button className="secondary full-button" onClick={onApplyAll}>ใช้กับทุกข้อความ</button>
       </>
     )
   }
@@ -1116,7 +1136,7 @@ export default function App() {
             </>
           )}
           {activeTab === 'style' && (
-            <SubtitleStyle settings={settings} setSettings={setSettings} />
+            <SubtitleStyle settings={settings} setSettings={setSettings} onReset={resetSubtitleStyle} onApplyAll={applySubtitleStyleToAll} />
           )}
           {activeTab === 'effects' && (
             <>
@@ -1180,15 +1200,16 @@ export default function App() {
             {activeSubtitle && (
               <div className="preview-caption" onPointerDown={dragSubtitle}
                 style={{
-                  left: `${settings.subtitleStyle.x}%`, top: `${settings.subtitleStyle.y}%`,
-                  color: settings.subtitleStyle.color,
-                  fontSize: `${settings.subtitleStyle.fontSize / 1080 * 100}cqw`, fontWeight: settings.subtitleStyle.fontWeight,
-                  WebkitTextStroke: `${settings.subtitleStyle.outline / 1080 * 100}cqw ${settings.subtitleStyle.outlineColor}`,
-                  textAlign: settings.subtitleStyle.alignment, opacity: settings.subtitleStyle.opacity,
-                  lineHeight: settings.subtitleStyle.lineSpacing, whiteSpace: 'pre-line', wordBreak: 'keep-all', overflowWrap: 'normal',
-                  textShadow: `0 ${settings.subtitleStyle.shadow / 1080 * 100}cqw ${settings.subtitleStyle.shadow * 2 / 1080 * 100}cqw rgba(0,0,0,.75)`,
-                  fontFamily: `"${settings.subtitleStyle.fontFamily}", "Noto Sans Thai", system-ui, sans-serif`,
-                  background: settings.subtitleStyle.background ? `rgba(0,0,0,${settings.subtitleStyle.backgroundOpacity})` : 'transparent',
+                  left: String(activeSubtitleStyle.x) + '%', top: String(activeSubtitleStyle.y) + '%',
+                  color: activeSubtitleStyle.color,
+                  fontSize: String(activeSubtitleStyle.fontSize / 1080 * 100) + 'cqw', fontWeight: activeSubtitleStyle.fontWeight,
+                  WebkitTextStroke: String(activeSubtitleStyle.outline / 1080 * 100) + 'cqw ' + activeSubtitleStyle.outlineColor,
+                  textAlign: activeSubtitleStyle.alignment, opacity: activeSubtitleStyle.opacity * previewAnimation.opacity,
+                  lineHeight: activeSubtitleStyle.lineSpacing, whiteSpace: 'pre-line', wordBreak: 'keep-all', overflowWrap: 'normal',
+                  textShadow: '0 ' + String(activeSubtitleStyle.shadow / 1080 * 100) + 'cqw ' + String(activeSubtitleStyle.shadow * 2 / 1080 * 100) + 'cqw rgba(0,0,0,.75)',
+                  fontFamily: '"' + activeSubtitleStyle.fontFamily + '", "Noto Sans Thai", Tahoma, system-ui, sans-serif',
+                  background: activeSubtitleStyle.background ? 'rgba(0,0,0,' + activeSubtitleStyle.backgroundOpacity + ')' : 'transparent',
+                  transform: 'translate(-50%, -50%) translateY(' + String(previewAnimation.offsetY / 1080 * 100) + 'cqw) scale(' + previewAnimation.scale + ')',
                 }}>{previewSubtitleText}</div>
             )}
             {settings.cta.enabled && currentTime >= settings.cta.start && currentTime <= settings.cta.end && (
