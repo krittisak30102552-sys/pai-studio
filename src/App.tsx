@@ -342,13 +342,13 @@ export default function App() {
       setError('เลื่อนจุดเล่นไปตำแหน่งกลางซับไตเติลก่อนแบ่ง')
       return
     }
-    const segmentLength = item.text.length
-    const splitAt = Math.min(segmentLength - 1, Math.max(1, Math.round(segmentLength / 2)))
-    const firstText = item.text.slice(0, splitAt).trim()
-    const secondText = item.text.slice(splitAt).trim()
-    if (!firstText || !secondText) return
-    const first = { ...item, end: midpoint, text: firstText, estimated: false }
-    const second = { ...item, id: uid(), start: midpoint, text: secondText, estimated: false }
+    const parts = splitTextAtWordBoundary(item.text)
+    if (!parts) {
+      setError('ไม่พบจุดแบ่งที่เหมาะสมระหว่างคำ')
+      return
+    }
+    const first = { ...item, end: midpoint, text: parts[0], estimated: false }
+    const second = { ...item, id: uid(), start: midpoint, text: parts[1], estimated: false }
     const index = subtitles.findIndex(caption => caption.id === item.id)
     const next = [...subtitles]
     next.splice(index, 1, first, second)
@@ -396,7 +396,12 @@ export default function App() {
     canvas.width = settings.width
     canvas.height = settings.height
     const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    if (!ctx) {
+      setError('ไม่สามารถสร้าง Canvas สำหรับส่งออกได้')
+      setExporting(false)
+      return
+    }
+    await ensureSubtitleFont(settings.subtitleStyle)
     const exportVideo = document.createElement('video')
     exportVideo.src = mediaUrls.video
     exportVideo.muted = settings.muteOriginal
@@ -508,7 +513,7 @@ export default function App() {
       })
 
       const caption = subtitles.find(item => time >= item.start && time <= item.end)
-      if (caption) drawCaption(ctx!, canvas, caption.text, settings)
+      if (caption) drawSubtitle(ctx!, canvas, caption.text, settings)
       if (settings.cta.enabled && time >= settings.cta.start && time <= settings.cta.end) {
         ctx!.save()
         ctx!.font = `800 ${Math.round(canvas.width * 0.038)}px Kanit, sans-serif`
@@ -602,48 +607,6 @@ export default function App() {
         }}
       />
     )
-  }
-
-  function drawCaption(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, text: string, settings: ProjectSettings) {
-    const style = settings.subtitleStyle
-    const maxWidth = canvas.width * 0.82
-    ctx.save()
-    ctx.font = `${style.fontWeight} ${Math.round(style.fontSize * canvas.width / 360)}px ${style.fontFamily}, sans-serif`
-    ctx.textAlign = style.alignment
-    ctx.textBaseline = 'middle'
-    ctx.lineWidth = style.outline * canvas.width / 360
-    ctx.strokeStyle = style.outlineColor
-    ctx.fillStyle = style.color
-    ctx.shadowColor = 'rgba(0,0,0,.8)'
-    ctx.shadowBlur = style.shadow * canvas.width / 360
-    ctx.globalAlpha = style.opacity
-
-    const words = text.split('')
-    const lines: string[] = []
-    let line = ''
-    words.forEach(char => {
-      const candidate = line + char
-      if (ctx.measureText(candidate).width > maxWidth && line) {
-        lines.push(line)
-        line = char
-      } else line = candidate
-    })
-    if (line) lines.push(line)
-    const lineHeight = style.fontSize * style.lineSpacing * canvas.width / 360
-    const x = canvas.width * style.x / 100
-    const y = canvas.height * style.y / 100
-    if (style.background) {
-      ctx.fillStyle = `rgba(0,0,0,${style.backgroundOpacity})`
-      const widest = Math.max(...lines.map(item => ctx.measureText(item).width))
-      ctx.fillRect(x - widest / 2 - 24, y - lines.length * lineHeight / 2 - 16, widest + 48, lines.length * lineHeight + 32)
-    }
-    ctx.fillStyle = style.color
-    lines.forEach((item, index) => {
-      const lineY = y + (index - (lines.length - 1) / 2) * lineHeight
-      if (style.outline > 0) ctx.strokeText(item, x, lineY)
-      ctx.fillText(item, x, lineY)
-    })
-    ctx.restore()
   }
 
   function HomeScreen({
@@ -913,7 +876,7 @@ export default function App() {
             <>
               <PanelTitle title="สื่อและโปรเจกต์" />
               <MediaImport label="วิดีโอสินค้า" icon={<MonitorPlay />} kind="video" file={media.video} url={mediaUrls.video} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, video: null }))} />
-              <MediaImport label="เสียงบรรยาย" icon={<FileAudio />} kind="narration" file={media.narration} url={mediaUrls.narration} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, narration: null }))} />
+              <MediaImport label="เสียงบรรยาย" icon={<FileAudio />} kind="narration" file={media.narration} url={mediaUrls.narration} onImport={importMedia} onRemove={() => { setMedia(prev => ({ ...prev, narration: null })); setNarrationDuration(0) }} />
               <MediaImport label="เพลงประกอบ" icon={<Music2 />} kind="music" file={media.music} url={mediaUrls.music} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, music: null }))} />
               <label className="import-box"><ImagePlus /><span><b>รูปสินค้า</b><small>เลือกหลายภาพได้</small></span><input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={event => void importImages(event.target.files)} /></label>
               <div className="option-block">
@@ -935,7 +898,9 @@ export default function App() {
               {settings.subtitleMode === 'script' && (
                 <>
                   <label className="field-label">สคริปต์ภาษาไทย</label>
-                  <textarea className="script-area" value={script} onChange={event => setScript(event.target.value)} placeholder={'บรรทัดที่ 1\nบรรทัดที่ 2'} />
+                  <textarea className="script-area" value={script} onChange={event => setScript(event.target.value)} placeholder="วางบทพูดทั้งหมดได้ในครั้งเดียว ไม่ต้องแบ่งบรรทัดเอง" />
+                  <label className="field-label">ความยาวข้อความ</label>
+                  <Segmented options={[[\'short\', \'สั้น\'], [\'medium\', \'ปานกลาง\'], [\'long\', \'ยาว\']]} value={settings.subtitleLength ?? \'medium\'} onChange={value => changeSetting(\'subtitleLength\', value as ProjectSettings[\'subtitleLength\'])} />
                   <label className="compact-button"><FileText /> นำเข้า .txt<input type="file" accept=".txt,text/plain" onChange={event => event.target.files?.[0] && void importScriptFile(event.target.files[0])} /></label>
                   <button className="primary full-button" onClick={generateFromScript}><WandSparkles /> สร้างเวลาโดยประมาณ</button>
                   <small className="notice">เวลากำหนดโดยประมาณจากความยาวข้อความ ไม่ใช่การจัดตำแหน่งคำด้วย AI</small>
@@ -1028,7 +993,7 @@ export default function App() {
             ) : (
               <div className="empty-preview"><MonitorPlay /><b>ยังไม่มีวิดีโอ</b><small>ลากวิดีโอหรือเลือกรูปแบบวิดีโอจากแท็บสื่อ</small></div>
             )}
-            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} />}
+            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} onLoadedMetadata={event => setNarrationDuration(event.currentTarget.duration)} />}
             {mediaUrls.music && <audio ref={musicRef} src={mediaUrls.music} />}
             {settings.safeZone && <div className="safe-zone"><div /><div /></div>}
             {overlays.filter(overlay => currentTime >= overlay.start && currentTime <= overlay.end).map(overlay => (
@@ -1040,13 +1005,15 @@ export default function App() {
                 style={{
                   left: `${settings.subtitleStyle.x}%`, top: `${settings.subtitleStyle.y}%`,
                   color: settings.subtitleStyle.color, fontFamily: settings.subtitleStyle.fontFamily,
-                  fontSize: `${settings.subtitleStyle.fontSize / 12}%`, fontWeight: settings.subtitleStyle.fontWeight,
-                  WebkitTextStroke: `${settings.subtitleStyle.outline}px ${settings.subtitleStyle.outlineColor}`,
+                  fontSize: `${settings.subtitleStyle.fontSize / 1080 * 100}cqw`, fontWeight: settings.subtitleStyle.fontWeight,
+                  WebkitTextStroke: `${settings.subtitleStyle.outline / 1080 * 100}cqw ${settings.subtitleStyle.outlineColor}`,
                   textAlign: settings.subtitleStyle.alignment, opacity: settings.subtitleStyle.opacity,
-                  lineHeight: settings.subtitleStyle.lineSpacing,
+                  lineHeight: settings.subtitleStyle.lineSpacing, whiteSpace: 'pre-line', wordBreak: 'keep-all', overflowWrap: 'normal',
+                  textShadow: `0 ${settings.subtitleStyle.shadow / 1080 * 100}cqw ${settings.subtitleStyle.shadow * 2 / 1080 * 100}cqw rgba(0,0,0,.75)`,
+                  fontFamily: `"${settings.subtitleStyle.fontFamily}", "Noto Sans Thai", system-ui, sans-serif`,
                   background: settings.subtitleStyle.background ? `rgba(0,0,0,${settings.subtitleStyle.backgroundOpacity})` : 'transparent',
                   textShadow: `0 ${settings.subtitleStyle.shadow}px ${settings.subtitleStyle.shadow * 2}px rgba(0,0,0,.8)`,
-                }}>{activeSubtitle.text}</div>
+                }}>{previewSubtitleText}</div>
             )}
             {settings.cta.enabled && currentTime >= settings.cta.start && currentTime <= settings.cta.end && (
               <div className="preview-cta" style={{ left: `${settings.cta.x}%`, top: `${settings.cta.y}%`, color: settings.cta.color }}>{settings.cta.text}</div>
