@@ -835,15 +835,19 @@ export default function App() {
     const preview = event.currentTarget.closest('.preview-stage') as HTMLElement
     if (!preview) return
     const rect = preview.getBoundingClientRect()
+    if (!(rect.width > 0) || !(rect.height > 0)) return
     const update = (pointerEvent: PointerEvent) => {
+      const x = Math.max(5, Math.min(95, (pointerEvent.clientX - rect.left) / rect.width * 100))
+      const y = Math.max(5, Math.min(95, (pointerEvent.clientY - rect.top) / rect.height * 100))
       setSettings(prev => ({
         ...prev,
-        subtitleStyle: {
-          ...prev.subtitleStyle,
-          x: Math.max(5, Math.min(95, (pointerEvent.clientX - rect.left) / rect.width * 100)),
-          y: Math.max(5, Math.min(95, (pointerEvent.clientY - rect.top) / rect.height * 100)),
-        },
+        subtitleStyle: { ...prev.subtitleStyle, x, y },
       }))
+      if (activeSubtitle?.style) {
+        setSubtitles(items => items.map(item => item.id === activeSubtitle.id
+          ? { ...item, style: { ...item.style!, x, y } }
+          : item))
+      }
     }
     update(event.nativeEvent)
     window.addEventListener('pointermove', update)
