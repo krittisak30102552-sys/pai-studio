@@ -142,7 +142,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--purple); }
 .preview-column { min-width: 0; min-height: 0; background: #0d0f17; display: grid; grid-template-rows: 48px minmax(0, 1fr) 52px; align-items: center; justify-items: center; }
 .preview-toolbar { width: 100%; height: 48px; display: flex; align-items: center; justify-content: center; gap: 10px; border-bottom: 1px solid #202334; }
 .preview-toolbar .segmented { width: 180px; }
-.preview-stage { container-type: inline-size; position: relative; height: calc(100% - 24px); max-height: calc(100% - 24px); aspect-ratio: 9 / 16; max-width: calc(100% - 24px); background: #08090e; border-radius: 8px; overflow: hidden; box-shadow: 0 16px 50px rgba(0,0,0,.35); }
+.preview-stage { position: relative; height: calc(100% - 24px); max-height: calc(100% - 24px); aspect-ratio: 9 / 16; max-width: calc(100% - 24px); background: #08090e; border-radius: 8px; overflow: hidden; box-shadow: 0 16px 50px rgba(0,0,0,.35); }
 .preview-stage video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .stage-fit video { object-fit: contain; }
 .empty-preview { width: 100%; height: 100%; display: grid; place-content: center; justify-items: center; color: #686f87; text-align: center; }
@@ -153,7 +153,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--purple); }
 .safe-zone div:first-child { position: absolute; left: 7%; right: 7%; top: 18%; height: 1px; background: rgba(255,255,255,.25); }
 .safe-zone div:last-child { position: absolute; left: 7%; right: 7%; bottom: 18%; height: 1px; background: rgba(255,255,255,.25); }
 .preview-overlay { position: absolute; max-height: 85%; object-fit: contain; transform-origin: center; touch-action: none; cursor: move; }
-.preview-caption { position: absolute; max-width: 80%; transform: translate(-50%, -50%); pointer-events: auto; cursor: move; padding: 4px 8px; white-space: pre-wrap; user-select: none; touch-action: none; }
+.preview-caption { position: absolute; max-width: 82%; transform: translate(-50%, -50%); pointer-events: auto; cursor: move; padding: 4px 8px; white-space: pre-wrap; user-select: none; touch-action: none; }
 .preview-cta { position: absolute; transform: translate(-50%, -50%); font-size: clamp(10px, 2.1vh, 18px); font-weight: 800; text-shadow: 0 3px 5px #111; white-space: nowrap; }
 .transport { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 5px; border-top: 1px solid #202334; }
 .transport .icon-button { width: 36px; height: 36px; border: 0; background: transparent; }
