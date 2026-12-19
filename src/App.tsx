@@ -1004,7 +1004,7 @@ export default function App() {
               <div className="preview-caption" onPointerDown={dragSubtitle}
                 style={{
                   left: `${settings.subtitleStyle.x}%`, top: `${settings.subtitleStyle.y}%`,
-                  color: settings.subtitleStyle.color, fontFamily: settings.subtitleStyle.fontFamily,
+                  color: settings.subtitleStyle.color,
                   fontSize: `${settings.subtitleStyle.fontSize / 1080 * 100}cqw`, fontWeight: settings.subtitleStyle.fontWeight,
                   WebkitTextStroke: `${settings.subtitleStyle.outline / 1080 * 100}cqw ${settings.subtitleStyle.outlineColor}`,
                   textAlign: settings.subtitleStyle.alignment, opacity: settings.subtitleStyle.opacity,
