@@ -213,7 +213,6 @@ export default function App() {
       setError('กรุณารอหรือยกเลิกการส่งออกก่อนสร้างโปรเจกต์ใหม่')
       return
     }
-    void persistCurrentProject()
     Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
     overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
     setUndoStack([])
@@ -560,6 +559,7 @@ export default function App() {
       setError('เบราว์เซอร์นี้ไม่รองรับ MediaRecorder สำหรับส่งออก')
       return
     }
+    exportCancelRequestedRef.current = false
     setExporting(true)
     setExportProgress(0)
     setExportResult(null)
@@ -617,15 +617,22 @@ export default function App() {
     const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 })
     const chunks: Blob[] = []
     recorder.ondataavailable = event => event.data.size && chunks.push(event.data)
+    exportRecorderRef.current = recorder
     recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: mimeType })
-      const url = URL.createObjectURL(blob)
-      setExportResult({
-        url,
-        name: `${projectName || 'pai-studio'}.${mimeType.includes('mp4') ? 'mp4' : 'webm'}`,
-      })
-      setExportProgress(100)
-      setExporting(false)
+      exportRecorderRef.current = null
+      if (exportCancelRequestedRef.current) {
+        exportCancelRequestedRef.current = false
+        setExportResult(null)
+        setExportProgress(0)
+        setExporting(false)
+        setError('ยกเลิกการส่งออกแล้ว')
+      } else {
+        const blob = new Blob(chunks, { type: mimeType })
+        const url = URL.createObjectURL(blob)
+        setExportResult({ url, name: projectName + (mimeType.includes('mp4') ? '.mp4' : '.webm') })
+        setExportProgress(100)
+        setExporting(false)
+      }
       stream.getTracks().forEach(track => track.stop())
       void audioContext.close()
     }
