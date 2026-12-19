@@ -131,22 +131,15 @@ export function wrapSubtitleText(
 
       const candidate = line + pendingWhitespace + value
       const candidateWidth = measure(context, candidate.trim())
-      if (line.trim() && token.isWordLike && candidateWidth > safeMaxWidth) {
-        output.push(line.trimEnd())
-        line = ''
+      if (token.isWordLike && candidateWidth > safeMaxWidth) {
+        if (line.trim()) output.push(line.trimEnd())
+        const pieces = splitOversizedToken(context, value, safeMaxWidth)
+        output.push(...pieces.slice(0, -1))
+        line = pieces[pieces.length - 1]
         pendingWhitespace = ''
       } else {
         line = candidate
         pendingWhitespace = ''
-        continue
-      }
-
-      if (measure(context, value) <= safeMaxWidth) {
-        line = value
-      } else {
-        const pieces = splitOversizedToken(context, value, safeMaxWidth)
-        output.push(...pieces.slice(0, -1))
-        line = pieces[pieces.length - 1]
       }
     }
 
