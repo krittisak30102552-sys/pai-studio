@@ -993,7 +993,7 @@ export default function App() {
             ) : (
               <div className="empty-preview"><MonitorPlay /><b>ยังไม่มีวิดีโอ</b><small>ลากวิดีโอหรือเลือกรูปแบบวิดีโอจากแท็บสื่อ</small></div>
             )}
-            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} onLoadedMetadata={event => setNarrationDuration(event.currentTarget.duration)} />}
+            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} preload="metadata" onLoadedMetadata={event => setNarrationDuration(event.currentTarget.duration)} />}
             {mediaUrls.music && <audio ref={musicRef} src={mediaUrls.music} />}
             {settings.safeZone && <div className="safe-zone"><div /><div /></div>}
             {overlays.filter(overlay => currentTime >= overlay.start && currentTime <= overlay.end).map(overlay => (
@@ -1012,7 +1012,6 @@ export default function App() {
                   textShadow: `0 ${settings.subtitleStyle.shadow / 1080 * 100}cqw ${settings.subtitleStyle.shadow * 2 / 1080 * 100}cqw rgba(0,0,0,.75)`,
                   fontFamily: `"${settings.subtitleStyle.fontFamily}", "Noto Sans Thai", system-ui, sans-serif`,
                   background: settings.subtitleStyle.background ? `rgba(0,0,0,${settings.subtitleStyle.backgroundOpacity})` : 'transparent',
-                  textShadow: `0 ${settings.subtitleStyle.shadow}px ${settings.subtitleStyle.shadow * 2}px rgba(0,0,0,.8)`,
                 }}>{previewSubtitleText}</div>
             )}
             {settings.cta.enabled && currentTime >= settings.cta.start && currentTime <= settings.cta.end && (
