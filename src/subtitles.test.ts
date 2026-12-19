@@ -54,4 +54,4 @@ describe('ระบบซับไตเติลภาษาไทย', () => {
     expect(lines.every(line => !/[่้๊๋์]$/u.test(line))).toBe(true)
   })
 
-}
+})

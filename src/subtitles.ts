@@ -105,7 +105,7 @@ export function wrapTextByWidth(text: string, maxWidth: number, measureText: (va
   const lines: string[] = []
   let line = ''
   for (const part of parts) {
-    if (/^\\s+$/u.test(part) && !line) continue
+    if (/^\\s+$/u.test(part) && !line) { line = part; continue }
     const candidate = line + part
     if (!line || measureText(candidate) <= limit) { line = candidate; continue }
     lines.push(line.trimEnd())
@@ -141,7 +141,6 @@ export function segmentThaiScript(source: string, maxWidth: number, measureText:
     start = -1; end = -1; current = ''
   }
   for (const part of parts) {
-    if (/^\\s+$/u.test(part.text) && start < 0) continue
     const candidate = current + part.text
     if (start >= 0 && measureText(candidate.trimEnd()) > limit && current.trim()) flush()
     if (start < 0) start = part.start
