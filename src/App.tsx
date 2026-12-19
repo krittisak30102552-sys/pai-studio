@@ -783,7 +783,7 @@ export default function App() {
       return
     }
     updateSubtitles(subtitles.map(caption => ({ ...caption, style: { ...settings.subtitleStyle } })))
-    setError('ใช้สไตล์ปัจจุบันกับคำบรรยายทั้งหมดแล้ว')
+    setError('')
   }
 
   function changeSetting<K extends keyof ProjectSettings>(key: K, value: ProjectSettings[K]) {
@@ -830,11 +830,25 @@ export default function App() {
     window.addEventListener('pointerup', () => window.removeEventListener('pointermove', update), { once: true })
   }
 
+  function createAutoProject() {
+    createProject()
+    setActiveTab('text')
+    setMobileSheetOpen(true)
+  }
+
+  function createManualProject() {
+    createProject()
+    setActiveTab('media')
+    setMobileSheetOpen(true)
+  }
+
   if (screen === 'home') {
     return (
       <HomeScreen
         projects={projects}
         createProject={createProject}
+        createAutoProject={createAutoProject}
+        createManualProject={createManualProject}
         restoreProject={restoreProject}
         renameProject={async project => {
           const name = window.prompt('ชื่อโปรเจกต์', project.name)
@@ -852,10 +866,12 @@ export default function App() {
   }
 
   function HomeScreen({
-    projects, createProject, restoreProject, renameProject, deleteProject,
+    projects, createProject, createAutoProject, createManualProject, restoreProject, renameProject, deleteProject,
   }: {
     projects: SavedProject[]
     createProject: () => void
+    createAutoProject: () => void
+    createManualProject: () => void
     restoreProject: (project: SavedProject) => void
     renameProject: (project: SavedProject) => void
     deleteProject: (project: SavedProject) => void
@@ -877,8 +893,8 @@ export default function App() {
               <span><b>สร้างโปรเจกต์ใหม่</b><small>เริ่มจากวิดีโอและสคริปต์ของแบม</small></span>
               <ChevronRight />
             </button>
-            <button className="mode-card" onClick={createProject}><WandSparkles /><span><b>ตัดต่ออัตโนมัติ</b><small>ประมาณเวลาและจัดซับไตเติล</small></span></button>
-            <button className="mode-card" onClick={createProject}><MousePointer2 /><span><b>ตัดต่อด้วยมือ</b><small>ควบคุมทุกช่วงเวลา</small></span></button>
+            <button className="mode-card" onClick={createAutoProject}><WandSparkles /><span><b>เริ่มจากบทพูด</b><small>แบ่งคำบรรยายและประมาณจังหวะเสียง</small></span></button>
+            <button className="mode-card" onClick={createManualProject}><MousePointer2 /><span><b>เริ่มจากวิดีโอ</b><small>นำเข้าสื่อและตัดต่อด้วยตัวเอง</small></span></button>
           </div>
           <div className="recent-heading"><h2>โปรเจกต์ล่าสุด</h2><span>{projects.length} รายการ</span></div>
           {projects.length ? (
