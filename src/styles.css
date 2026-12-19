@@ -216,7 +216,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--purple); }
   .preview-toolbar { height: 42px; }
   .preview-toolbar .toggle-inline { display: none; }
   .preview-stage { height: calc(100% - 10px); max-height: calc(100% - 10px); }
-  .preview-caption { font-size: clamp(13px, 3.2vw, 22px) !important; }
+  .preview-caption { max-width: 80%; }
   .transport { min-height: 46px; }
   .transport .icon-button { width: 32px; height: 32px; }
   .timecode { margin-left: 2px; }
