@@ -159,7 +159,62 @@ export default function App() {
     setMediaUrl(kind, files[0])
   }
 
+  function buildProjectSnapshot(): SavedProject {
+    return {
+      id: projectId,
+      name: projectName,
+      updatedAt: Date.now(),
+      settings,
+      subtitles,
+      overlays: overlays.map(overlay => ({ ...overlay, url: '' })),
+      script,
+      videoBlob: media.video ?? undefined,
+      narrationBlob: media.narration ?? undefined,
+      musicBlob: media.music ?? undefined,
+      imageBlobs: Object.fromEntries(overlays.flatMap(overlay => overlay.file ? [[overlay.id, overlay.file]] : [])),
+    }
+  }
+
+  async function persistCurrentProject(): Promise<void> {
+    const saved = buildProjectSnapshot()
+    try {
+      await saveProject(saved)
+      setProjects(current => [saved, ...current.filter(item => item.id !== saved.id)].sort((a, b) => b.updatedAt - a.updatedAt))
+    } catch {
+      setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ')
+    }
+  }
+
+  function goHome(): void {
+    if (exporting) {
+      const keepWaiting = window.confirm('กำลังส่งออกวิดีโออยู่ กด “ตกลง” เพื่ออยู่หน้า Editor และรอจนเสร็จ หรือกด “ยกเลิก” เพื่อยกเลิกการส่งออกและกลับหน้า HOME')
+      if (keepWaiting) return
+      exportCancelRequestedRef.current = true
+      if (exportRecorderRef.current && exportRecorderRef.current.state !== 'inactive') {
+        exportRecorderRef.current.stop()
+      } else {
+        setExporting(false)
+      }
+    }
+    videoRef.current?.pause()
+    narrationRef.current?.pause()
+    musicRef.current?.pause()
+    setPlaying(false)
+    void persistCurrentProject()
+    setScreen('home')
+  }
+
   function createProject() {
+    if (exporting) {
+      setError('กรุณารอหรือยกเลิกการส่งออกก่อนสร้างโปรเจกต์ใหม่')
+      return
+    }
+    void persistCurrentProject()
+    Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
+    overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
+    setUndoStack([])
+    setRedoStack([])
+    setSelectedSubtitle(null)
     setProjectId(uid())
     setProjectName('โปรเจกต์ใหม่')
     setSettings(defaultSettings)
@@ -170,11 +225,25 @@ export default function App() {
     setMediaUrls({ video: '', narration: '', music: '' })
     setDuration(0)
     setNarrationDuration(0)
+    setAudioTimingStatus('พร้อมประมาณจังหวะจากเสียงพากย์')
     setCurrentTime(0)
+    setActiveTab('media')
+    setMobileSheetOpen(false)
+    setPlaying(false)
     setScreen('editor')
   }
 
   async function restoreProject(project: SavedProject) {
+    if (exporting) {
+      setError('กรุณารอหรือยกเลิกการส่งออกก่อนเปิดโปรเจกต์อื่น')
+      return
+    }
+    Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
+    overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
+    setUndoStack([])
+    setRedoStack([])
+    setSelectedSubtitle(null)
+    setPlaying(false)
     setProjectId(project.id)
     setProjectName(project.name)
     setSettings(project.settings ?? defaultSettings)
@@ -195,6 +264,9 @@ export default function App() {
       music: project.musicBlob ? URL.createObjectURL(project.musicBlob) : '',
     })
     setNarrationDuration(0)
+    setAudioTimingStatus('โหลดโปรเจกต์แล้ว')
+    setActiveTab('media')
+    setMobileSheetOpen(false)
     setScreen('editor')
   }
 
@@ -868,7 +940,7 @@ export default function App() {
   return (
     <div className="editor-shell">
       <header className="topbar">
-        <button className="icon-button back-button" onClick={() => setScreen('home')} title="กลับหน้าแรก"><ChevronLeft /></button>
+        <button className="icon-button back-button" onClick={goHome} title="กลับหน้าหลัก"><ChevronLeft /><span>หน้าหลัก</span></button>
         <div className="brand-mini"><div className="brand-mark">P</div><div><b>PAI STUDIO</b><small>AI VIDEO EDITOR</small></div></div>
         <input className="project-name" value={projectName} onChange={event => setProjectName(event.target.value)} aria-label="ชื่อโปรเจกต์" />
         <div className="history-controls">
