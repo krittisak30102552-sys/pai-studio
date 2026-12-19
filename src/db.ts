@@ -11,6 +11,9 @@ export interface SavedProject {
   videoBlob?: Blob
   narrationBlob?: Blob
   musicBlob?: Blob
+  videoName?: string
+  narrationName?: string
+  musicName?: string
   imageBlobs?: Record<string, Blob>
 }
 
