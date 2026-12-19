@@ -119,6 +119,9 @@ export default function App() {
         videoBlob: media.video ?? undefined,
         narrationBlob: media.narration ?? undefined,
         musicBlob: media.music ?? undefined,
+        videoName: media.video?.name,
+        narrationName: media.narration?.name,
+        musicName: media.music?.name,
         imageBlobs: Object.fromEntries(overlays.flatMap(overlay => overlay.file ? [[overlay.id, overlay.file]] : [])),
       }
       saveProject(saved)
@@ -888,7 +891,7 @@ export default function App() {
   }
 
   function MediaImport({
-    label, icon, kind, file, url, onImport, onRemove,
+    label, icon, kind, file, url, onImport, onRemove, missingName,
   }: {
     label: string
     icon: React.ReactNode
@@ -897,6 +900,7 @@ export default function App() {
     url: string
     onImport: (kind: 'video' | 'narration' | 'music', files: FileList | null) => void
     onRemove: () => void
+    missingName?: string
   }) {
     return file ? (
       <div className="media-item">
@@ -905,7 +909,7 @@ export default function App() {
         <button className="icon-button danger" onClick={onRemove} title="ลบ"><X /></button>
       </div>
     ) : (
-      <label className="import-box">{icon}<span><b>{label}</b><small>เลือกไฟล์จากอุปกรณ์</small></span><input type="file" accept={kind === 'video' ? 'video/mp4,video/webm,video/quicktime' : 'audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/webm'} onChange={event => onImport(kind, event.target.files)} /></label>
+      <label className="import-box">{icon}<span><b>{label}</b><small>{missingName ? 'ไฟล์ไม่ได้สำรองไว้: ' + missingName + ' — เลือกไฟล์ต้นฉบับใหม่' : 'เลือกไฟล์จากอุปกรณ์'}</small></span><input type="file" accept={kind === 'video' ? 'video/mp4,video/webm,video/quicktime' : 'audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/webm'} onChange={event => onImport(kind, event.target.files)} /></label>
     )
   }
 
@@ -1094,9 +1098,9 @@ export default function App() {
           {activeTab === 'media' && (
             <>
               <PanelTitle title="สื่อและโปรเจกต์" />
-              <MediaImport label="วิดีโอสินค้า" icon={<MonitorPlay />} kind="video" file={media.video} url={mediaUrls.video} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, video: null }))} />
-              <MediaImport label="เสียงบรรยาย" icon={<FileAudio />} kind="narration" file={media.narration} url={mediaUrls.narration} onImport={importMedia} onRemove={() => { setMedia(prev => ({ ...prev, narration: null })); setNarrationDuration(0) }} />
-              <MediaImport label="เพลงประกอบ" icon={<Music2 />} kind="music" file={media.music} url={mediaUrls.music} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, music: null }))} />
+              <MediaImport label="วิดีโอสินค้า" icon={<MonitorPlay />} kind="video" file={media.video} url={mediaUrls.video} missingName={missingMediaNames.video} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, video: null }))} />
+              <MediaImport label="เสียงบรรยาย" icon={<FileAudio />} kind="narration" file={media.narration} url={mediaUrls.narration} missingName={missingMediaNames.narration} onImport={importMedia} onRemove={() => { setMedia(prev => ({ ...prev, narration: null })); setNarrationDuration(0) }} />
+              <MediaImport label="เพลงประกอบ" icon={<Music2 />} kind="music" file={media.music} url={mediaUrls.music} missingName={missingMediaNames.music} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, music: null }))} />
               <label className="import-box"><ImagePlus /><span><b>รูปสินค้า</b><small>เลือกหลายภาพได้</small></span><input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={event => void importImages(event.target.files)} /></label>
               <div className="option-block">
                 <label className="toggle-row"><span>ปิดเสียงต้นฉบับวิดีโอ</span><input type="checkbox" checked={settings.muteOriginal} onChange={event => changeSetting('muteOriginal', event.target.checked)} /></label>
