@@ -106,6 +106,15 @@ export default function App() {
   }, [settings, subtitles, overlays, script, projectName, media, screen])
 
   const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime <= caption.end)
+  const previewSubtitleText = useMemo(() => {
+    if (!activeSubtitle) return ''
+    const measureCanvas = document.createElement('canvas')
+    const context = measureCanvas.getContext('2d')
+    if (!context) return activeSubtitle.text
+    const style = settings.subtitleStyle
+    context.font = `${style.fontWeight} ${style.fontSize / 3}px ${style.fontFamily}, "Noto Sans Thai", sans-serif`
+    return wrapTextByWidth(activeSubtitle.text, 288, value => context.measureText(value).width).join('\n')
+  }, [activeSubtitle, settings.subtitleStyle])
   const validation = useMemo(() => validateSubtitles(subtitles), [subtitles])
 
   function setMediaUrl(kind: MediaKind, file: File) {
@@ -1003,7 +1012,7 @@ export default function App() {
                   lineHeight: settings.subtitleStyle.lineSpacing,
                   background: settings.subtitleStyle.background ? `rgba(0,0,0,${settings.subtitleStyle.backgroundOpacity})` : 'transparent',
                   textShadow: `0 ${settings.subtitleStyle.shadow / 1080 * 100}cqw ${settings.subtitleStyle.shadow / 1080 * 200}cqw rgba(0,0,0,.8)`,
-                }}>{activeSubtitle.text}</div>
+                }}>{previewSubtitleText}</div>
             )}
             {settings.cta.enabled && currentTime >= settings.cta.start && currentTime <= settings.cta.end && (
               <div className="preview-cta" style={{ left: `${settings.cta.x}%`, top: `${settings.cta.y}%`, color: settings.cta.color }}>{settings.cta.text}</div>
