@@ -75,10 +75,10 @@ function tokenizeScript(
 ): SegmentItem[] {
   const protectedParts: string[] = []
   if (options.preserveEnglishTerms !== false) {
-    protectedParts.push(String.raw\`Blox\s+Fruits\`, String.raw\`TikTok\s+Shop\`, 'Roblox', 'Cyborg')
+    protectedParts.push('Blox\\\\s+Fruits', 'TikTok\\\\s+Shop', 'Roblox', 'Cyborg')
   }
   if (options.preserveNumbersAndUnits !== false) {
-    protectedParts.push(String.raw\`T\d+\s*\+\s*\d+\`, String.raw\`\d+(?:[,.]\d+)?\s*(?:บาท|FPS)(?=$|[\s,.;!?])\`, String.raw\`\d+(?:[,.]\d+)?p\b\`)
+    protectedParts.push('T\\\\d+\\\\s*\\\\+\\\\s*\\\\d+', '\\\\d+(?:[,.]\\\\d+)?\\\\s*(?:บาท|FPS)(?=$|[\\\\s,.;!?])', '\\\\d+(?:[,.]\\\\d+)?p\\\\b')
   }
   const protectedPattern = protectedParts.length
     ? new RegExp(protectedParts.join('|'), 'gi')
