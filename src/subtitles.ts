@@ -14,6 +14,8 @@ export interface ScriptSegmentationOptions {
   maxWidthPx?: number
   fontSizePx?: number
   measureText?: (text: string) => number
+  preserveEnglishTerms?: boolean
+  preserveNumbersAndUnits?: boolean
 }
 
 type SegmentItem = { segment: string; index: number; isWordLike?: boolean }
@@ -67,9 +69,22 @@ function segmentPlainText(text: string, offset: number): SegmentItem[] {
   })
 }
 
-function tokenizeScript(text: string): SegmentItem[] {
-  // Keep common product/game names, Latin phrases, and number-plus-unit tokens intact.
-  const protectedPattern = /Blox\s+Fruits|TikTok\s+Shop|T\d+\s*\+\s*\d+|\d+(?:[,.]\d+)?\s*(?:บาท|FPS|p)(?=$|[\s,.;!?])/gi
+function tokenizeScript(
+  text: string,
+  options: Pick<ScriptSegmentationOptions, 'preserveEnglishTerms' | 'preserveNumbersAndUnits'> = {},
+): SegmentItem[] {
+  const protectedParts: string[] = []
+  if (options.preserveEnglishTerms !== false) {
+    protectedParts.push('Blox\s+Fruits', 'TikTok\s+Shop', 'Roblox', 'Cyborg')
+  }
+  if (options.preserveNumbersAndUnits !== false) {
+    protectedParts.push('T\d+\s*\+\s*\d+', '\d+(?:[,.]\d+)?\s*(?:บาท|FPS)\b', '\d+(?:[,.]\d+)?p\b')
+  }
+  const protectedPattern = protectedParts.length
+    ? new RegExp(protectedParts.join('|'), 'gi')
+    : null
+  if (!protectedPattern) return segmentPlainText(text, 0)
+
   const result: SegmentItem[] = []
   let cursor = 0
   for (const match of text.matchAll(protectedPattern)) {
@@ -114,7 +129,7 @@ export function segmentScriptText(input: string, options: ScriptSegmentationOpti
     ? options.maxWidthPx as number
     : 864
   const measure = options.measureText ?? ((value: string) => fallbackMeasure(value, fontSize))
-  const tokens = tokenizeScript(source)
+  const tokens = tokenizeScript(source, options)
   const segments: ScriptSegment[] = []
   let current = ''
   let currentStart = 0
@@ -148,7 +163,8 @@ export function segmentScriptText(input: string, options: ScriptSegmentationOpti
 
     const prefix = pendingWhitespace
     const candidate = current + prefix + value
-    const candidateWidth = measure(candidate.trim())
+    const rawWidth = measure(candidate.trim())
+    const candidateWidth = Number.isFinite(rawWidth) && rawWidth >= 0 ? rawWidth : fallbackMeasure(candidate.trim(), fontSize)
     const shouldBreak = Boolean(current.trim()) && Boolean(token.isWordLike) && candidateWidth > maxWidth
 
     if (shouldBreak) {
@@ -205,16 +221,23 @@ export function splitScriptLines(text: string): string[] {
 }
 
 export function estimateSubtitles(lines: string[], duration: number): Subtitle[] {
-  const textWeight = lines.map(line => countGraphemes(line))
-  const total = textWeight.reduce((sum, count) => sum + count, 0) || 1
-  let cursor = 0
+  if (!lines.length) return []
+  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 10
+  const weights = lines.map(line => Math.max(1, countGraphemes(line)))
+  const total = weights.reduce((sum, count) => sum + count, 0) || 1
+  let cumulative = 0
+
   return lines.map((text, index) => {
-    const proportional = duration * textWeight[index] / total
-    const minimum = index === lines.length - 1 ? 0.15 : 0.25
-    const end = index === lines.length - 1 ? duration : Math.min(duration, cursor + Math.max(minimum, proportional))
-    const subtitle = { id: uid(), text, start: cursor, end: Math.max(cursor + 0.15, end), estimated: true }
-    cursor = subtitle.end
-    return subtitle
+    const start = safeDuration * cumulative / total
+    cumulative += weights[index]
+    const end = index === lines.length - 1 ? safeDuration : safeDuration * cumulative / total
+    return {
+      id: uid(),
+      text,
+      start: Math.max(0, start),
+      end: Math.max(start, Math.min(safeDuration, end)),
+      estimated: true,
+    }
   })
 }
 
