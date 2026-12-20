@@ -5,6 +5,7 @@ import {
 } from "./timestamps";
 import { APP_VERSION, BUILD_SHA } from "../build-info";
 import {
+  createPartialTranscriptMessage,
   createTranscriptionSuccessMessage,
   isWordTimestampCompatibilityError as isWordTimestampError,
   shouldCacheWordTimestampFailure,
@@ -750,20 +751,15 @@ async function transcribeAudio(
   } catch (error) {
     if (!isActive(jobId)) return null;
     if (wordTranscript) {
-      sendForJob(jobId, {
-        type: "partial-transcript",
+      return {
         text: wordTranscript,
+        words: [],
+        segments: [],
         timingMode: "unavailable",
-        modelId: MODEL_ID,
-        dtype: selectedDtype,
-        device,
-        version: APP_VERSION,
-        buildSha: BUILD_SHA,
-        detail: getErrorMessage(error),
-      });
-      throw new Error(
-        "AI ถอดข้อความได้ แต่การจับเวลาระดับช่วงเสียงไม่สำเร็จ ข้อความที่ถอดได้ยังคงอยู่"
-      );
+        timingWarnings: 0,
+        droppedWords: 0,
+        fallbackReason: getErrorMessage(error),
+      };
     }
     throw error;
   }
@@ -801,15 +797,15 @@ async function transcribeAudio(
   }
 
   if (normalizedSegments.text) {
-    sendForJob(jobId, {
-      type: "partial-transcript",
+    return {
       text: normalizedSegments.text,
+      words: [],
+      segments: [],
       timingMode: "unavailable",
-    });
-
-    throw new Error(
-      "AI ถอดข้อความได้ แต่ไม่สามารถระบุเวลาคำพูดได้อย่างน่าเชื่อถือ"
-    );
+      timingWarnings: normalizedSegments.repaired,
+      droppedWords: normalizedSegments.dropped,
+      fallbackReason: "AI ถอดข้อความได้ แต่ไม่มี Timestamp ที่เชื่อถือได้",
+    };
   }
 
   throw new Error(

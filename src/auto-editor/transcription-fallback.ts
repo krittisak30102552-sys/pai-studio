@@ -112,3 +112,29 @@ export function createTranscriptionSuccessMessage(
     timingMode: "word" as const,
   }
 }
+
+export interface PartialTranscriptMetadata {
+  modelId: string
+  modelRevision: string
+  dtype: string
+  device: string
+  processingSeconds: number
+  audioDuration: number
+  sampleRate: number
+  version: string
+  buildSha: string
+}
+
+export function createPartialTranscriptMessage(
+  text: string,
+  metadata: PartialTranscriptMetadata,
+  detail: string,
+) {
+  return {
+    type: "partial-transcript" as const,
+    text,
+    timingMode: "unavailable" as const,
+    ...metadata,
+    detail,
+  }
+}

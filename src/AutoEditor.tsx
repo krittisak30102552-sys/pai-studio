@@ -96,7 +96,7 @@ interface TranscriptionData {
   text: string
   words: TimedWord[]
   segments: TimedWord[]
-  timingMode: "word" | "segment"
+  timingMode: "word" | "segment" | "unavailable"
   timingWarnings?: number
   droppedWords?: number
   processingSeconds?: number
@@ -657,6 +657,11 @@ export default function AutoEditor({
     captions.length > 0 &&
     phase !== "alignment"
 
+  const canOpenManualPro =
+    Boolean(video && narration && recognizedText) &&
+    captions.length === 0 &&
+    !busy
+
   // ==========================================================
   // TIMER
   // ==========================================================
@@ -964,13 +969,24 @@ export default function AutoEditor({
 
         case "partial-transcript": {
           setRecognizedText(message.text)
-          setTimingNote("AI ถอดข้อความได้ แต่ยังไม่สามารถระบุเวลาคำพูดได้อย่างน่าเชื่อถือ")
+          setRecognizedWords([])
+          setRecognizedSegments([])
+          setCaptions([])
+          setTimingMode(null)
+          setTimingNote("AI ถอดข้อความได้ แต่ไม่พบเวลาที่เชื่อถือได้ คุณสามารถเปิด PRO EDITOR เพื่อจัดเวลาเองหรือทดลองวิเคราะห์ใหม่")
+          setAlignmentWarning("")
+          setProgress(null)
+          setPhase("review-required")
+          setStatus("ถอดข้อความได้ แต่ยังจับเวลาไม่ได้")
           updateStudioDiagnostics({
             timingMode: "unavailable",
             status: "ถอดข้อความได้ แต่ไม่มี Timestamp ที่เชื่อถือได้",
             error: message.detail ?? null,
             fallbackUsed: true,
-            fallbackReason: message.detail ?? "Segment-level timestamps unavailable",
+            fallbackReason: message.detail ?? "Timestamp evidence unavailable",
+            wordCount: 0,
+            segmentCount: 0,
+            captionCount: 0,
           })
           return
         }
@@ -1691,7 +1707,7 @@ export default function AutoEditor({
   }
 
   function openInProEditor() {
-    if (!video || !narration || !captions.length) return
+    if (!video || !narration || (!captions.length && !recognizedText)) return
     const activeJob = jobRef.current
     const selectedFps = activeJob?.fps ?? fps
     stopCurrentJob()
@@ -1710,9 +1726,11 @@ export default function AutoEditor({
       alignment: alignmentResult ?? undefined,
       captionSettings,
       resolution,
-      timingMode: captions.some(caption => caption.estimated)
-        ? "estimated"
-        : timingMode ?? "word",
+      timingMode: captions.length === 0
+        ? undefined
+        : captions.some(caption => caption.estimated)
+          ? "estimated"
+          : timingMode ?? "word",
     })
   }
 
@@ -2153,12 +2171,9 @@ export default function AutoEditor({
               </div>
             )}
 
-            {canEdit && (
-              <button
-                className="auto-secondary"
-                onClick={openInProEditor}
-              >
-                แก้ไขข้อความใน PRO EDITOR
+            {(canEdit || canOpenManualPro) && (
+              <button type="button" className="auto-secondary" onClick={openInProEditor}>
+                {canEdit ? "แก้ไขข้อความใน PRO EDITOR" : "ส่งข้อความไป PRO เพื่อจัดเวลาและเพิ่มคำบรรยายเอง"}
               </button>
             )}
 

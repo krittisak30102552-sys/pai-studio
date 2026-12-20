@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  createPartialTranscriptMessage,
   createTranscriptionSuccessMessage,
   isWordTimestampCompatibilityError,
   shouldCacheWordTimestampFailure,
@@ -85,6 +86,18 @@ describe("Whisper timestamp fallback classification", () => {
         evidence: { nonEmptyCount: 1, validPairs: 1, reliable: true },
       },
     })).toBe(false)
+  })
+})
+
+describe("transcript-only terminal result", () => {
+  it("preserves a real transcript without claiming timing or emitting an error field", () => {
+    const result = createPartialTranscriptMessage("ข้อความจริงจาก ASR", metadata, "No reliable timing evidence")
+    expect(result.type).toBe("partial-transcript")
+    expect(result.text).toBe("ข้อความจริงจาก ASR")
+    expect(result.timingMode).toBe("unavailable")
+    expect(result).not.toHaveProperty("error")
+    expect(result).not.toHaveProperty("words")
+    expect(result).not.toHaveProperty("segments")
   })
 })
 
