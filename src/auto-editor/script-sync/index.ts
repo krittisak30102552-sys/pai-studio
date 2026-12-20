@@ -1,1 +1,2 @@
 export * from "./types";export * from "./normalize-thai";export * from "./protected-phrases";export * from "./script-tokenizer";export * from "./transcript-tokenizer";export * from "./sequence-alignment";export * from "./script-alignment";export * from "./caption-presets";export * from "./caption-segmentation";export * from "./caption-validation";export * from "./script-input";
+export * from "./alignment-worker-client";

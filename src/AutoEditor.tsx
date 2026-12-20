@@ -7,7 +7,7 @@ import {
 } from "./studio-diagnostics"
 import { getWorkerIdentityError } from "./auto-editor/worker-identity"
 import {
-  alignScriptToTranscript,
+  alignScriptInWorker,
   createCaptionBlocks,
   createCaptionSettings,
   validateCaptionSettings,
@@ -1377,7 +1377,7 @@ export default function AutoEditor({
         Math.max(0, ...result.words.map(item => item.end), ...result.segments.map(item => item.end))
 
       const alignmentStartedAt = performance.now()
-      const aligned = alignScriptToTranscript({
+      const aligned = await alignScriptInWorker({
         originalScript,
         transcript: result.text,
         words: result.words.map((item, index) => ({
