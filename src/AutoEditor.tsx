@@ -1395,8 +1395,7 @@ export default function AutoEditor({
           source: "asr-segment" as const,
         })),
         duration,
-        signal: job.controller.signal,
-      })
+      }, job.controller.signal)
 
       if (!isCurrent(job)) return
       const alignmentSeconds = Math.max(0, (performance.now() - alignmentStartedAt) / 1000)
