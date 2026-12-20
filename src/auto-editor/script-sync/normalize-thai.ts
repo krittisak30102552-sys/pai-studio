@@ -4,7 +4,7 @@ import{graphemeSegments}from "../subtitles";export const THAI_DIGITS="๐๑๒�
  const point=v.indexOf("จุด");
  if(point>=0){
   const whole=thaiInt(v.slice(0,point));
-  const tail=v.slice(point+4);
+  const tail=v.slice(point+3);
   const digits:Array<string>=[];
   let cursor=0;
   while(cursor<tail.length){
