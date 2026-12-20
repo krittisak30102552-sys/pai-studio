@@ -4,6 +4,11 @@ import {
   normalizeWordTimestamps,
 } from "./timestamps";
 import { APP_VERSION, BUILD_SHA } from "../build-info";
+import {
+  createTranscriptionSuccessMessage,
+  isWordTimestampCompatibilityError as isWordTimestampError,
+  shouldCacheWordTimestampFailure,
+} from "./transcription-fallback";
 
 // ============================================================
 // PAI STUDIO
@@ -17,7 +22,7 @@ const TRANSFORMERS_CDN =
 const MODEL_ID =
   "onnx-community/whisper-tiny_timestamped";
 
-const MODEL_REVISION = "main";
+const MODEL_REVISION = "517244293732ee2d58139af5814231b7e6830a0d";
 const TRANSFORMERS_VERSION = "4.3.2";
 const CAPABILITY_CACHE = "pai-studio-whisper-capabilities-v1";
 
@@ -155,19 +160,6 @@ async function loadLibrary() {
 // ============================================================
 // ERROR DETECTION
 // ============================================================
-
-function isWordTimestampError(error) {
-  const message = getErrorMessage(error).toLowerCase();
-
-  return (
-    message.includes("cross attentions") ||
-    message.includes("cross-attentions") ||
-    message.includes("cross_attentions") ||
-    message.includes("output_attentions") ||
-    message.includes("alignment_heads") ||
-    message.includes("alignment heads")
-  );
-}
 
 function isGPUError(error) {
   const message = getErrorMessage(error).toLowerCase();
@@ -704,7 +696,12 @@ async function transcribeAudio(
 
       fallbackReason =
         "AI ถอดข้อความได้ แต่หลักฐานเวลาในระดับคำไม่เพียงพอ";
-      await cacheWordTimestampFailure(capabilityKey);
+      if (shouldCacheWordTimestampFailure({
+        normalized,
+        cancelled: !isActive(jobId),
+      })) {
+        await cacheWordTimestampFailure(capabilityKey);
+      }
     } catch (error) {
       if (!isActive(jobId)) return null;
 
@@ -714,7 +711,12 @@ async function transcribeAudio(
 
       fallbackReason = getErrorMessage(error);
 
-      await cacheWordTimestampFailure(capabilityKey);
+      if (shouldCacheWordTimestampFailure({
+        error,
+        cancelled: !isActive(jobId),
+      })) {
+        await cacheWordTimestampFailure(capabilityKey);
+      }
 
       console.warn(
         "[PAI AI] Word timestamps unavailable:",
@@ -981,54 +983,21 @@ async function processTranscription(jobId, message) {
     // AutoEditor must explicitly support this result.
     // --------------------------------------------------------
 
-    if (result.timingMode === "segment") {
-      sendForJob(jobId, {
-        type: "segment-transcribed",
-        text: result.text,
-        words: [],
-        segments: result.segments,
-        timingMode: "segment",
-        timingWarnings: result.timingWarnings,
-        droppedWords: result.droppedWords,
-        fallbackReason: result.fallbackReason,
+    // Emit exactly one terminal success message for this job.
+    sendForJob(
+      jobId,
+      createTranscriptionSuccessMessage(result, {
         modelId: MODEL_ID,
         modelRevision: MODEL_REVISION,
         dtype: selectedDtype,
         device,
         processingSeconds: totalSeconds,
+        audioDuration,
+        sampleRate: SAMPLE_RATE,
         version: APP_VERSION,
         buildSha: BUILD_SHA,
-      });
-      return;
-    }
-
-    // --------------------------------------------------------
-    // SUCCESS: WORD TIMESTAMPS
-    // --------------------------------------------------------
-
-    setStatus(
-      jobId,
-      "ถอดเสียงภาษาไทยสำเร็จ กำลังจัดกลุ่มข้อความ..."
+      })
     );
-
-    sendForJob(jobId, {
-      type: "transcribed",
-      text: result.text,
-      words: result.words,
-      segments: [],
-      timingMode: result.timingMode,
-      timingWarnings: result.timingWarnings,
-      droppedWords: result.droppedWords,
-      modelRevision: MODEL_REVISION,
-      modelId: MODEL_ID,
-      dtype: selectedDtype,
-      device,
-      processingSeconds: totalSeconds,
-      audioDuration,
-      sampleRate: SAMPLE_RATE,
-      version: APP_VERSION,
-      buildSha: BUILD_SHA,
-    });
   } finally {
     await disposeTranscriber(transcriber);
   }
