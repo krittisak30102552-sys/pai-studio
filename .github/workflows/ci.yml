@@ -16,14 +16,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/checkout@v5
         with:
-          node-version: 20
+          fetch-depth: 0
+      - name: Check committed changes for whitespace errors
+        run: git diff --check origin/main...HEAD
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Set build identity
+        shell: bash
+        run: echo "PAI_BUILD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Dependency audit (report only)
+        shell: bash
+        run: |
+          npm audit --json > .audit-full.json || true
+          npm audit --omit=dev --json > .audit-production.json || true
+          node scripts/print-audit.mjs .audit-full.json .audit-production.json
+          rm -f .audit-full.json .audit-production.json
       - name: Run automated tests
         run: npm test
       - name: TypeScript and production build

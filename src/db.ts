@@ -1,4 +1,19 @@
 import type { ImageOverlay, ProjectSettings, Subtitle } from './types'
+import type { AutoEditorMode, CaptionSettings, ScriptAlignmentResult } from './auto-editor/script-sync/types'
+
+export interface AutoEditorMetadataState {
+  autoEditorMode: AutoEditorMode | null
+  scriptAlignment: ScriptAlignmentResult | null
+  autoCaptionSettings: CaptionSettings | null
+  autoResolution: 720 | 1080 | null
+}
+
+type AutoEditorMetadataInput = {
+  autoEditorMode?: AutoEditorMode | null
+  scriptAlignment?: ScriptAlignmentResult | null
+  autoCaptionSettings?: CaptionSettings | null
+  autoResolution?: 720 | 1080 | null
+}
 
 export interface SavedProject {
   id: string
@@ -10,6 +25,11 @@ export interface SavedProject {
   script: string
   transcript?: string
   timedWords?: Array<{ text: string; start: number; end: number; estimated?: boolean }>
+  timedSegments?: Array<{ text: string; start: number; end: number; estimated?: boolean }>
+  autoEditorMode?: AutoEditorMode
+  scriptAlignment?: ScriptAlignmentResult
+  autoCaptionSettings?: CaptionSettings
+  autoResolution?: 720 | 1080
   videoBlob?: Blob
   narrationBlob?: Blob
   musicBlob?: Blob
@@ -17,6 +37,31 @@ export interface SavedProject {
   narrationName?: string
   musicName?: string
   imageBlobs?: Record<string, Blob>
+}
+
+
+/** Serialize nullable React metadata into SavedProject's optional schema. */
+export function serializeAutoEditorMetadata(
+  metadata: AutoEditorMetadataState,
+): Pick<SavedProject, 'autoEditorMode' | 'scriptAlignment' | 'autoCaptionSettings' | 'autoResolution'> {
+  return {
+    ...(metadata.autoEditorMode !== null ? { autoEditorMode: metadata.autoEditorMode } : {}),
+    ...(metadata.scriptAlignment !== null ? { scriptAlignment: metadata.scriptAlignment } : {}),
+    ...(metadata.autoCaptionSettings !== null ? { autoCaptionSettings: metadata.autoCaptionSettings } : {}),
+    ...(metadata.autoResolution !== null ? { autoResolution: metadata.autoResolution } : {}),
+  }
+}
+
+/** Normalize missing or legacy-null persisted values into React's state model. */
+export function deserializeAutoEditorMetadata(
+  project: AutoEditorMetadataInput,
+): AutoEditorMetadataState {
+  return {
+    autoEditorMode: project.autoEditorMode ?? null,
+    scriptAlignment: project.scriptAlignment ?? null,
+    autoCaptionSettings: project.autoCaptionSettings ?? null,
+    autoResolution: project.autoResolution ?? null,
+  }
 }
 
 function openDb(): Promise<IDBDatabase> {

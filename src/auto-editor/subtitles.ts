@@ -2,6 +2,7 @@ export interface TimedWord {
   text: string
   start: number
   end: number
+  estimated?: boolean
 }
 
 export interface Caption {
@@ -9,6 +10,13 @@ export interface Caption {
   text: string
   start: number
   end: number
+  estimated?: boolean
+  timingMode?: "word" | "segment" | "estimated"
+  timingSource?: "asr-word" | "asr-segment" | "anchor-interpolated" | "segment-estimated" | "manual" | "unresolved"
+  needsReview?: boolean
+  manuallyEdited?: boolean
+  scriptTokenIds?: string[]
+  asrTokenIds?: string[]
 }
 
 export interface TextMeasure {
@@ -148,12 +156,17 @@ export function groupTimedWords(
     const text = joinTimedWords(group).replace(/\s+/g, " ").trim()
     const start = group[0].start
     const end = group[group.length - 1].end
-    if (text && end > start) captions.push({
-      id: crypto.randomUUID?.() ?? `${start}-${end}-${captions.length}`,
-      text,
-      start,
-      end,
-    })
+    if (text && end > start) {
+      const estimated = group.some(word => word.estimated === true)
+      captions.push({
+        id: crypto.randomUUID?.() ?? `${start}-${end}-${captions.length}`,
+        text,
+        start,
+        end,
+        estimated,
+        timingMode: estimated ? "estimated" : "word",
+      })
+    }
     group = []
   }
 

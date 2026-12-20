@@ -6,6 +6,7 @@ export interface RenderOptions {
   audioContext: AudioContext
   captions: Caption[]
   fps: 30 | 60
+  resolution?: 720 | 1080
   signal: AbortSignal
   onStatus: (message: string) => void
   onProgress: (progress: number) => void
@@ -116,8 +117,8 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
   const mimeType = chooseMimeType()
   if (!mimeType) throw new Error("เบราว์เซอร์นี้ไม่มี MP4 หรือ WebM encoder ที่รองรับ MediaRecorder")
 
-  const width = 1080
-  const height = 1920
+  const width = options.resolution === 720 ? 720 : 1080
+  const height = width * 16 / 9
   const canvas = document.createElement("canvas")
   canvas.width = width
   canvas.height = height
@@ -240,7 +241,9 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
     video.load()
     canvasStream?.getTracks().forEach(track => track.stop())
     audioStream?.getTracks().forEach(track => track.stop())
-    if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined)
+    // AudioContext lifetime belongs to the caller. AutoEditor reuses this context
+    // for repeat exports after caption edits; closing it here would break the next export.
+    // The owning component closes it when the editor is unmounted.
     URL.revokeObjectURL(videoUrl)
   }
 }
