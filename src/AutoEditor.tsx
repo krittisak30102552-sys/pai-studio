@@ -1995,13 +1995,10 @@ export default function AutoEditor({
                   disabled={
                     busy || phase === "consent"
                   }
-                  onChange={event =>
-                    setFps(
-                      Number(event.target.value) as
-                        | 30
-                        | 60
-                    )
-                  }
+                  onChange={event => {
+                    setFps(Number(event.target.value) as 30 | 60)
+                    clearRenderedVideo()
+                  }}
                 >
                   <option value={60}>
                     60 FPS (ค่าเริ่มต้น)
