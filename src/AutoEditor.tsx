@@ -1112,7 +1112,21 @@ export default function AutoEditor({
 
     resetResult()
     resetStudioDiagnostics()
-    updateStudioDiagnostics({ status: "กำลังตรวจสอบ AI Worker" })
+    updateStudioDiagnostics({
+      status: "กำลังตรวจสอบ AI Worker",
+      editorMode: mode,
+      captionPreset: preset,
+      analysisSeconds: null,
+      alignmentSeconds: null,
+      segmentationSeconds: null,
+      scriptTokenCount: 0,
+      matchedTokenCount: 0,
+      unmatchedTokenCount: 0,
+      estimatedTimingCount: 0,
+      textMatchCoverage: null,
+      timingCoverage: null,
+      exportStatus: "idle",
+    })
 
     timerStartRef.current = performance.now()
 
@@ -1362,6 +1376,7 @@ export default function AutoEditor({
       const duration = result.audioDuration ??
         Math.max(0, ...result.words.map(item => item.end), ...result.segments.map(item => item.end))
 
+      const alignmentStartedAt = performance.now()
       const aligned = alignScriptToTranscript({
         originalScript,
         transcript: result.text,
@@ -1384,11 +1399,22 @@ export default function AutoEditor({
       })
 
       if (!isCurrent(job)) return
+      const alignmentSeconds = Math.max(0, (performance.now() - alignmentStartedAt) / 1000)
+      updateStudioDiagnostics({
+        alignmentSeconds,
+        scriptTokenCount: aligned.alignedTokens.length,
+        matchedTokenCount: aligned.matchedTokenCount,
+        unmatchedTokenCount: aligned.unmatchedTokenCount,
+        textMatchCoverage: aligned.coverage,
+        timingCoverage: aligned.timingCoverage,
+      })
       setAlignmentResult(aligned)
 
       const settings = validateCaptionSettings(captionSettings)
       setCaptionSettings(settings)
+      const segmentationStartedAt = performance.now()
       const blocks = createCaptionBlocks(aligned, settings, makeMeasureText())
+      const segmentationSeconds = Math.max(0, (performance.now() - segmentationStartedAt) / 1000)
       const blockValidation = validateCaptionBlocks(aligned, blocks)
       const nextCaptions: Caption[] = blocks.map(block => ({
         ...block,
@@ -1431,6 +1457,9 @@ export default function AutoEditor({
           timingMode: "unavailable",
           captionCount: 0,
           status: "ไม่มี Timing Evidence ที่เชื่อถือได้",
+          analysisSeconds: timerStartRef.current ? Math.max(0, (performance.now() - timerStartRef.current) / 1000) : null,
+          segmentationSeconds,
+          estimatedTimingCount: aligned.estimatedTokenCount,
         })
         return
       }
@@ -1448,6 +1477,9 @@ export default function AutoEditor({
         timingMode: finalTimingMode ?? "unavailable",
         captionCount: nextCaptions.length,
         status: needsReview ? "ต้องตรวจสอบการจับคู่" : "พร้อมตรวจสอบและแก้ไขข้อความ",
+        analysisSeconds: timerStartRef.current ? Math.max(0, (performance.now() - timerStartRef.current) / 1000) : null,
+        segmentationSeconds,
+        estimatedTimingCount: aligned.estimatedTokenCount,
         error: null,
       })
     } catch (cause) {
@@ -1514,6 +1546,11 @@ export default function AutoEditor({
     try {
       setPhase("rendering")
       setProgress(0)
+      updateStudioDiagnostics({
+        exportStatus: "rendering",
+        status: "กำลังสร้างไฟล์วิดีโอ",
+        error: null,
+      })
 
       setStatus(
         "กำลังรวมวิดีโอ เสียงพากย์ และคำบรรยาย..."
@@ -1581,6 +1618,7 @@ export default function AutoEditor({
       )
       updateStudioDiagnostics({
         captionCount: nextCaptions.length,
+        exportStatus: "success",
         status: "สร้างวิดีโอพร้อมคำบรรยายสำเร็จ",
         error: null,
       })
@@ -1600,6 +1638,7 @@ export default function AutoEditor({
       updateStudioDiagnostics({
         status: "Render ไม่สำเร็จ แต่คำบรรยายยังอยู่",
         error: renderError,
+        exportStatus: "error",
         captionCount: nextCaptions.length,
       })
 

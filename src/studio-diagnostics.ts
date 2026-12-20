@@ -16,6 +16,18 @@ export interface StudioDiagnostics {
   modelLoadingSeconds: number | null
   audioDuration: number | null
   sampleRate: number | null
+  editorMode: 'script-sync' | 'auto-transcribe' | null
+  captionPreset: 'tiktok' | 'natural' | 'custom' | null
+  analysisSeconds: number | null
+  alignmentSeconds: number | null
+  segmentationSeconds: number | null
+  scriptTokenCount: number
+  matchedTokenCount: number
+  unmatchedTokenCount: number
+  estimatedTimingCount: number
+  textMatchCoverage: number | null
+  timingCoverage: number | null
+  exportStatus: 'idle' | 'rendering' | 'success' | 'error' | 'cancelled'
   wordCount: number
   segmentCount: number
   captionCount: number
@@ -36,6 +48,18 @@ const initialDiagnostics: StudioDiagnostics = {
   modelLoadingSeconds: null,
   audioDuration: null,
   sampleRate: null,
+  editorMode: null,
+  captionPreset: null,
+  analysisSeconds: null,
+  alignmentSeconds: null,
+  segmentationSeconds: null,
+  scriptTokenCount: 0,
+  matchedTokenCount: 0,
+  unmatchedTokenCount: 0,
+  estimatedTimingCount: 0,
+  textMatchCoverage: null,
+  timingCoverage: null,
+  exportStatus: 'idle',
   wordCount: 0,
   segmentCount: 0,
   captionCount: 0,
