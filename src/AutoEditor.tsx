@@ -561,6 +561,7 @@ export default function AutoEditor({
   const [reviewAcknowledged, setReviewAcknowledged] = useState(false)
   const [resolution, setResolution] = useState<720 | 1080>(1080)
   const [previewTime, setPreviewTime] = useState(0)
+  const [previewSeekRequest, setPreviewSeekRequest] = useState({ time: 0, id: 0 })
 
   const [fps, setFps] =
     useState<30 | 60>(60)
@@ -1661,6 +1662,11 @@ export default function AutoEditor({
     prepared !== null &&
     !prepared.cached
 
+  function seekPreview(time: number) {
+    setPreviewTime(time)
+    setPreviewSeekRequest(previous => ({ time, id: previous.id + 1 }))
+  }
+
   const canStart =
     Boolean(video && narration) &&
     (mode === "auto-transcribe" || Boolean(script.trim())) &&
@@ -1735,13 +1741,21 @@ export default function AutoEditor({
               disabled={busy || phase === "consent"}
               onChange={nextMode => {
                 if (nextMode === mode) return
-                if ((captions.length > 0 || alignmentResult) && !window.confirm("การเปลี่ยนโหมดจะต้องวิเคราะห์ใหม่ แต่ไฟล์และบทพูดที่กรอกไว้จะยังคงอยู่ ต้องการเปลี่ยนโหมดหรือไม่?")) return
-                resetResult()
+                if ((captions.length > 0 || alignmentResult) && !window.confirm("การเปลี่ยนโหมดจะต้องจับคู่ข้อความใหม่ แต่ไฟล์และบทพูดที่กรอกไว้จะยังอยู่ ต้องการเปลี่ยนโหมดหรือไม่?")) return
+                const activeJob = jobRef.current
+                const cachedResult = pendingResultRef.current
                 setMode(nextMode)
                 setError("")
                 setStatus(nextMode === "script-sync"
-                  ? "วางบทพูดต้นฉบับเพื่อเริ่มจับข้อความให้ตรงเสียง"
-                  : "เลือกวิดีโอและเสียงเพื่อถอดเสียงอัตโนมัติ")
+                  ? "กำลังจับคู่บทพูดกับผลถอดเสียงเดิม"
+                  : "กำลังจัดคำบรรยายจาก Transcript เดิม")
+                if (activeJob && cachedResult && activeJob.narration === narration && !activeJob.controller.signal.aborted) {
+                  activeJob.mode = nextMode
+                  clearRenderedVideo()
+                  void processTranscription(activeJob, cachedResult, false)
+                } else {
+                  resetResult()
+                }
               }}
             />
 
@@ -1775,8 +1789,16 @@ export default function AutoEditor({
 
                     if (!file) return
 
-                    resetResult()
+                    const activeJob = jobRef.current
+                    const cachedResult = pendingResultRef.current
                     setVideo(file)
+                    clearRenderedVideo()
+                    if (activeJob && cachedResult && activeJob.narration === narration && !activeJob.controller.signal.aborted) {
+                      activeJob.video = file
+                      setPhase("preview-ready")
+                    } else {
+                      resetResult()
+                    }
 
                     event.target.value = ""
                   }}
@@ -1829,8 +1851,16 @@ export default function AutoEditor({
                 if (value === script) return
                 if (captions.some(item => item.manuallyEdited) &&
                   !window.confirm("การแก้บทพูดจะต้องจับคู่ข้อความใหม่และอาจเปลี่ยนคำบรรยายที่แก้ไขไว้ ต้องการดำเนินการหรือไม่?")) return
-                resetResult()
                 setScript(value)
+                const activeJob = jobRef.current
+                const cachedResult = pendingResultRef.current
+                if (activeJob && cachedResult && activeJob.narration === narration && !activeJob.controller.signal.aborted) {
+                  activeJob.script = value
+                  clearRenderedVideo()
+                  void processTranscription(activeJob, cachedResult, false)
+                } else {
+                  resetResult()
+                }
               }}
             />
 
@@ -2178,16 +2208,18 @@ export default function AutoEditor({
               video={video!}
               narration={narration!}
               captions={captions}
-              onSeek={time => setPreviewTime(time)}
+              onSeek={setPreviewTime}
+              seekRequest={previewSeekRequest}
             />
             <QuickCaptionEditor
               captions={captions}
               currentTime={previewTime}
               disabled={busy}
-              onSeek={setPreviewTime}
+              onSeek={seekPreview}
               onChange={nextCaptions => {
                 clearRenderedVideo()
                 setCaptions(nextCaptions)
+                setReviewAcknowledged(true)
                 setPhase("preview-ready")
                 updateStudioDiagnostics({
                   captionCount: nextCaptions.length,
