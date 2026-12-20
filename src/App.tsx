@@ -70,6 +70,7 @@ export default function App() {
   const musicRef = useRef<HTMLAudioElement>(null)
   const exportRecorderRef = useRef<MediaRecorder | null>(null)
   const exportCancelRequestedRef = useRef(false)
+  const exportRevisionRef = useRef(0)
 
   useEffect(() => {
     listProjects().then(setProjects).catch(() => setProjects([]))
@@ -78,10 +79,21 @@ export default function App() {
   useEffect(() => {
     return () => {
       Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
-      exportResult?.url && URL.revokeObjectURL(exportResult.url)
       overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
     }
   }, [])
+
+  useEffect(() => {
+    exportRevisionRef.current += 1
+    if (exportResult) setExportResult(null)
+  }, [projectId, subtitles, settings, overlays, media])
+
+  useEffect(() => {
+    const url = exportResult?.url
+    return () => {
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [exportResult?.url])
 
   useEffect(() => {
     if (!playing) {
@@ -628,6 +640,7 @@ export default function App() {
       return
     }
     exportCancelRequestedRef.current = false
+    const exportRevision = exportRevisionRef.current
     setExporting(true)
     setExportProgress(0)
     setExportResult(null)
@@ -707,6 +720,11 @@ export default function App() {
         setExportProgress(0)
         setExporting(false)
         setError('ยกเลิกการส่งออกแล้ว')
+      } else if (exportRevision !== exportRevisionRef.current) {
+        setExportResult(null)
+        setExportProgress(0)
+        setExporting(false)
+        setError('โปรเจกต์ถูกแก้ไขระหว่างส่งออก กรุณาส่งออกใหม่เพื่อให้ได้ไฟล์เวอร์ชันล่าสุด')
       } else {
         const blob = new Blob(chunks, { type: mimeType })
         const url = URL.createObjectURL(blob)
@@ -890,10 +908,22 @@ export default function App() {
     }
     Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
     overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
-    const nextSubtitles: Subtitle[] = project.captions.map(caption => ({
-      id: caption.id, text: caption.text, start: caption.start, end: caption.end,
-      estimated: false, timingSource: 'audio-assisted', source: project.captionSource,
-    }))
+    const nextSubtitles: Subtitle[] = project.captions.map(caption => {
+      const timingMode = caption.timingMode ?? project.timingMode ?? "word"
+      return {
+        id: caption.id,
+        text: caption.text,
+        start: caption.start,
+        end: caption.end,
+        estimated: caption.estimated ?? timingMode === "estimated",
+        timingSource: timingMode === "segment"
+          ? "asr-segment"
+          : timingMode === "estimated"
+            ? "asr-estimated"
+            : "asr-word",
+        source: project.captionSource,
+      }
+    })
     setUndoStack([])
     setRedoStack([])
     setSelectedSubtitle(nextSubtitles[0]?.id ?? null)
@@ -901,7 +931,7 @@ export default function App() {
     setProjectName('โปรเจกต์ AI ใหม่')
     setSettings({ ...defaultSettings, fps: project.fps, subtitleMode: 'manual' })
     setSubtitles(nextSubtitles)
-    setScript(project.transcript)
+    setScript(project.originalScript ?? project.transcript)
     setTranscript(project.transcript)
     setTimedWords(project.words.map(word => ({ ...word })))
     setOverlays([])

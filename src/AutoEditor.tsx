@@ -1,4 +1,10 @@
 import { useEffect, useRef, useState } from "react"
+import { APP_VERSION, BUILD_SHA } from "./build-info"
+import {
+  resetStudioDiagnostics,
+  updateStudioDiagnostics,
+} from "./studio-diagnostics"
+import { getWorkerIdentityError } from "./auto-editor/worker-identity"
 
 import { alignOriginalScript } from "./auto-editor/alignment"
 
@@ -22,10 +28,12 @@ export interface AutoEditorProject {
   video: File
   narration: File
   transcript: string
+  originalScript?: string
   words: TimedWord[]
   captions: Caption[]
   fps: 30 | 60
   captionSource: "ai" | "manual"
+  timingMode?: "word" | "segment" | "estimated"
 }
 
 interface AutoEditorProps {
@@ -34,14 +42,18 @@ interface AutoEditorProps {
 
 interface PreparedModel {
   modelId: string
+  modelRevision?: string
   dtype: string
   totalBytes: number
   cached: boolean
   dtypes: string[]
   sizeKnown?: boolean
+  version?: string
+  buildSha?: string
 }
 
 type Phase =
+
   | "idle"
   | "checking"
   | "consent"
@@ -68,13 +80,18 @@ interface TranscriptionData {
 
 type WorkerMessage =
   | {
+      type: "worker-ready"
+      version: string
+      buildSha: string
+      modelId: string
+      modelRevision?: string
+    }
+  | {
       type: "status"
       message: string
       detail?: string
     }
-  | ({
-      type: "prepared"
-    } & PreparedModel)
+  | ({ type: "prepared" } & PreparedModel)
   | {
       type: "model-progress"
       status: string
@@ -86,6 +103,11 @@ type WorkerMessage =
   | {
       type: "runtime"
       device: string
+      modelId?: string
+      dtype?: string
+      modelLoadingSeconds?: number
+      version?: string
+      buildSha?: string
     }
   | {
       type: "transcribed"
@@ -96,6 +118,12 @@ type WorkerMessage =
       timingWarnings?: number
       droppedWords?: number
       processingSeconds?: number
+      modelId?: string
+      modelRevision?: string
+      dtype?: string
+      device?: string
+      version?: string
+      buildSha?: string
     }
   | {
       type: "segment-transcribed"
@@ -107,25 +135,59 @@ type WorkerMessage =
       droppedWords?: number
       processingSeconds?: number
       fallbackReason?: string
+      modelId?: string
+      modelRevision?: string
+      dtype?: string
+      device?: string
+      version?: string
+      buildSha?: string
     }
   | {
       type: "partial-transcript"
       text: string
       timingMode: "unavailable"
+      detail?: string
+      modelId?: string
+      dtype?: string
+      device?: string
+      version?: string
+      buildSha?: string
     }
   | {
       type: "error"
       message: string
       detail?: string
+      modelId?: string
+      dtype?: string
+      version?: string
+      buildSha?: string
     }
 
+interface TranscriptionData {
+  text: string
+  words: TimedWord[]
+  segments: TimedWord[]
+  timingMode: "word" | "segment"
+  timingWarnings?: number
+  droppedWords?: number
+  processingSeconds?: number
+  fallbackReason?: string
+  modelId?: string
+  modelRevision?: string
+  dtype?: string
+  device?: string
+}
+
 interface ProcessingJob {
+  jobId: number
   controller: AbortController
   worker: Worker
   video: File
   narration: File
   script: string
   fps: 30 | 60
+  workerIdentityVerified: boolean
+  handshakeTimer: number | null
 }
 
 const INITIAL_STATUS =
@@ -417,6 +479,10 @@ function captionsFromSegments(
         )
       }
 
+      const captionEstimated =
+        groups.length > 1 || segment.estimated === true
+      if (captionEstimated) estimated = true
+
       result.push({
         id:
           globalThis.crypto?.randomUUID?.() ??
@@ -424,6 +490,8 @@ function captionsFromSegments(
         text: groups[index],
         start: currentStart,
         end: currentEnd,
+        estimated: captionEstimated,
+        timingMode: captionEstimated ? "estimated" : "segment",
       })
 
       currentStart = currentEnd
@@ -511,6 +579,8 @@ export default function AutoEditor({
   const jobRef =
     useRef<ProcessingJob | null>(null)
 
+  const jobIdRef = useRef(0)
+
   const audioContextRef =
     useRef<AudioContext | null>(null)
 
@@ -573,6 +643,9 @@ export default function AutoEditor({
 
       jobRef.current = null
 
+      if (job?.handshakeTimer !== null && job?.handshakeTimer !== undefined) {
+        window.clearTimeout(job.handshakeTimer)
+      }
       job?.controller.abort()
       job?.worker.terminate()
 
@@ -597,12 +670,20 @@ export default function AutoEditor({
     )
   }
 
+  function clearHandshakeTimer(job: ProcessingJob) {
+    if (job.handshakeTimer !== null) {
+      window.clearTimeout(job.handshakeTimer)
+      job.handshakeTimer = null
+    }
+  }
+
   function stopCurrentJob() {
     const job = jobRef.current
 
     jobRef.current = null
 
     if (job) {
+      clearHandshakeTimer(job)
       job.controller.abort()
       job.worker.terminate()
     }
@@ -636,6 +717,8 @@ export default function AutoEditor({
     setAlignmentWarning("")
     setTimingNote("")
     setTimingMode(null)
+    resetStudioDiagnostics()
+    updateStudioDiagnostics({ status: "รอเริ่มประมวลผล" })
     setError("")
     setTechnicalDetail("")
     setRuntime("")
@@ -654,7 +737,14 @@ export default function AutoEditor({
   ) {
     if (!isCurrent(job)) return
 
+    clearHandshakeTimer(job)
     job.worker.terminate()
+
+    updateStudioDiagnostics({
+      status: "ประมวลผลไม่สำเร็จ",
+      error: message,
+      modelId: jobRef.current ? getStudioDiagnostics().modelId : null,
+    })
 
     setError(message)
 
@@ -718,39 +808,68 @@ export default function AutoEditor({
       const message = event.data as WorkerMessage
 
       switch (message.type) {
-        case "status": {
-          setStatus(message.message)
+        case "worker-ready": {
+          clearHandshakeTimer(job)
+          updateStudioDiagnostics({
+            workerBuild: message.buildSha,
+            modelId: message.modelId,
+            modelRevision: message.modelRevision ?? null,
+            status: "ตรวจพบ AI Worker แล้ว",
+          })
 
-          // Clear completed download progress when moving
-          // to a different processing stage.
+          const identityError = getWorkerIdentityError(
+            APP_VERSION,
+            BUILD_SHA,
+            message,
+          )
 
-          setProgress(null)
-
-          if (message.detail) {
-            setTechnicalDetail(message.detail)
+          if (identityError) {
+            failJob(
+              job,
+              "หน้าเว็บกับ AI Worker เป็นคนละเวอร์ชัน กรุณาโหลดหน้าเว็บใหม่",
+              `${identityError}\nWeb: ${BUILD_SHA}\nWorker: ${message.buildSha}`,
+            )
+            return
           }
 
+          job.workerIdentityVerified = true
+          return
+        }
+
+        case "status": {
+          setStatus(message.message)
+          setProgress(null)
+          updateStudioDiagnostics({ status: message.message })
+          if (message.detail) setTechnicalDetail(message.detail)
           return
         }
 
         case "prepared": {
+          if (!job.workerIdentityVerified) {
+            failJob(
+              job,
+              "ไม่สามารถยืนยันเวอร์ชันของ AI Worker ได้",
+              "Worker identity handshake was not received before model preparation.",
+            )
+            return
+          }
+
           setPrepared(message)
           setProgress(null)
+          updateStudioDiagnostics({
+            modelId: message.modelId,
+            modelRevision: message.modelRevision ?? null,
+            dtype: message.dtype,
+            status: "ตรวจสอบข้อมูลโมเดลสำเร็จ",
+          })
 
           if (message.cached) {
-            setStatus(
-              "พบโมเดล AI ในแคชของเบราว์เซอร์แล้ว"
-            )
-
+            setStatus("พบโมเดล AI ในแคชของเบราว์เซอร์แล้ว")
             void beginTranscription(job)
           } else {
             setPhase("consent")
-
-            setStatus(
-              "ตรวจสอบโมเดลเสร็จแล้ว กรุณาอนุญาตดาวน์โหลด"
-            )
+            setStatus("ตรวจสอบโมเดลเสร็จแล้ว กรุณาอนุญาตดาวน์โหลด")
           }
-
           return
         }
 
@@ -759,60 +878,56 @@ export default function AutoEditor({
             typeof message.progress === "number" &&
             Number.isFinite(message.progress)
           ) {
-            const value = Math.max(
-              0,
-              Math.min(1, message.progress / 100)
-            )
-
-            if (
-              message.status === "progress_total"
-            ) {
+            const value = Math.max(0, Math.min(1, message.progress / 100))
+            if (message.status === "progress_total") {
               setProgress(value)
-
-              setStatus(
-                "กำลังดาวน์โหลดโมเดล AI..."
-              )
-            } else if (
-              message.status === "progress"
-            ) {
+              setStatus("กำลังดาวน์โหลดโมเดล AI...")
+            } else if (message.status === "progress") {
               setProgress(value)
-
-              setStatus(
-                "กำลังดาวน์โหลดไฟล์โมเดล AI..."
-              )
+              setStatus("กำลังดาวน์โหลดไฟล์โมเดล AI...")
             }
           }
-
           return
         }
 
         case "runtime": {
-          setRuntime(
+          const deviceName =
             message.device === "webgpu"
               ? "WebGPU"
-              : "WASM CPU"
-          )
+              : message.device === "wasm"
+                ? "WASM CPU"
+                : message.device
 
+          setRuntime(deviceName)
           setProgress(null)
-
+          updateStudioDiagnostics({
+            device: deviceName,
+            modelId: message.modelId ?? prepared?.modelId ?? null,
+            dtype: message.dtype ?? prepared?.dtype ?? null,
+            modelLoadingSeconds: message.modelLoadingSeconds ?? null,
+            status: "เตรียมระบบประมวลผลแล้ว",
+          })
           return
         }
 
         case "partial-transcript": {
           setRecognizedText(message.text)
-
-          setTimingNote(
-            "AI ถอดข้อความได้ แต่ยังไม่สามารถระบุเวลาคำพูดได้"
-          )
-
+          setTimingNote("AI ถอดข้อความได้ แต่ยังไม่สามารถระบุเวลาคำพูดได้อย่างน่าเชื่อถือ")
+          updateStudioDiagnostics({
+            timingMode: "unavailable",
+            status: "ถอดข้อความได้ แต่ไม่มี Timestamp ที่เชื่อถือได้",
+            error: message.detail ?? null,
+            fallbackUsed: true,
+            fallbackReason: message.detail ?? "Segment-level timestamps unavailable",
+          })
           return
         }
 
         case "transcribed": {
-          // Stop accepting additional worker messages.
-
+          clearHandshakeTimer(job)
           worker.onmessage = null
           worker.onerror = null
+          worker.onmessageerror = null
           worker.terminate()
 
           const result: TranscriptionData = {
@@ -822,22 +937,37 @@ export default function AutoEditor({
             timingMode: "word",
             timingWarnings: message.timingWarnings,
             droppedWords: message.droppedWords,
-            processingSeconds:
-              message.processingSeconds,
+            processingSeconds: message.processingSeconds,
+            modelId: message.modelId,
+            modelRevision: message.modelRevision,
+            dtype: message.dtype,
+            device: message.device,
           }
 
-          void receiveTranscription(job, result)
+          updateStudioDiagnostics({
+            modelId: message.modelId ?? prepared?.modelId ?? null,
+            modelRevision: message.modelRevision ?? null,
+            dtype: message.dtype ?? prepared?.dtype ?? null,
+            device: message.device ?? null,
+            timingMode: "word",
+            processingSeconds: message.processingSeconds ?? null,
+            wordCount: message.words.length,
+            segmentCount: 0,
+            fallbackUsed: false,
+            fallbackReason: null,
+            status: "ถอดเสียงสำเร็จด้วยเวลาระดับคำ",
+            error: null,
+          })
 
+          void receiveTranscription(job, result)
           return
         }
 
         case "segment-transcribed": {
-          // This worker version sends a compatibility error
-          // immediately after segment-transcribed.
-          // Detach the listener before consuming the result.
-
+          clearHandshakeTimer(job)
           worker.onmessage = null
           worker.onerror = null
+          worker.onmessageerror = null
           worker.terminate()
 
           const result: TranscriptionData = {
@@ -847,24 +977,41 @@ export default function AutoEditor({
             timingMode: "segment",
             timingWarnings: message.timingWarnings,
             droppedWords: message.droppedWords,
-            processingSeconds:
-              message.processingSeconds,
-            fallbackReason:
-              message.fallbackReason,
+            processingSeconds: message.processingSeconds,
+            fallbackReason: message.fallbackReason,
+            modelId: message.modelId,
+            modelRevision: message.modelRevision,
+            dtype: message.dtype,
+            device: message.device,
           }
 
-          void receiveTranscription(job, result)
+          updateStudioDiagnostics({
+            modelId: message.modelId ?? prepared?.modelId ?? null,
+            modelRevision: message.modelRevision ?? null,
+            dtype: message.dtype ?? prepared?.dtype ?? null,
+            device: message.device ?? null,
+            timingMode: "segment",
+            processingSeconds: message.processingSeconds ?? null,
+            wordCount: 0,
+            segmentCount: message.segments.length,
+            fallbackUsed: true,
+            fallbackReason: message.fallbackReason ?? "Word timestamps unavailable",
+            status: "ถอดเสียงสำเร็จด้วยเวลาระดับช่วงเสียง",
+            error: null,
+          })
 
+          void receiveTranscription(job, result)
           return
         }
 
         case "error": {
-          failJob(
-            job,
-            message.message,
-            message.detail
-          )
-
+          updateStudioDiagnostics({
+            status: "ประมวลผลไม่สำเร็จ",
+            error: message.detail ?? message.message,
+            modelId: message.modelId ?? getStudioDiagnostics().modelId,
+            dtype: message.dtype ?? getStudioDiagnostics().dtype,
+          })
+          failJob(job, message.message, message.detail)
           return
         }
       }
@@ -872,11 +1019,21 @@ export default function AutoEditor({
 
     worker.onerror = event => {
       if (!isCurrent(job)) return
-
+      clearHandshakeTimer(job)
       failJob(
         job,
         "ระบบประมวลผล AI หยุดทำงาน กรุณาลองใหม่",
-        event.message
+        event.message,
+      )
+    }
+
+    worker.onmessageerror = () => {
+      if (!isCurrent(job)) return
+      clearHandshakeTimer(job)
+      failJob(
+        job,
+        "ไม่สามารถอ่านข้อมูลตอบกลับจาก AI Worker ได้",
+        "Worker message could not be deserialized.",
       )
     }
   }
@@ -897,6 +1054,8 @@ export default function AutoEditor({
     }
 
     resetResult()
+    resetStudioDiagnostics()
+    updateStudioDiagnostics({ status: "กำลังตรวจสอบ AI Worker" })
 
     timerStartRef.current = performance.now()
 
@@ -916,17 +1075,28 @@ export default function AutoEditor({
       )
 
       const job: ProcessingJob = {
+        jobId: ++jobIdRef.current,
         controller: new AbortController(),
         worker,
         video,
         narration,
         script,
         fps,
+        workerIdentityVerified: false,
+        handshakeTimer: null,
       }
 
       jobRef.current = job
 
       attachWorker(job)
+      job.handshakeTimer = window.setTimeout(() => {
+        if (!isCurrent(job) || job.workerIdentityVerified) return
+        failJob(
+          job,
+          "ไม่สามารถยืนยันเวอร์ชันของ AI Worker ได้ภายในเวลาที่กำหนด",
+          "Worker identity handshake timed out after 10 seconds.",
+        )
+      }, 10000)
 
       try {
         await activateAudioContext()
@@ -935,6 +1105,7 @@ export default function AutoEditor({
 
         worker.postMessage({
           type: "prepare",
+          jobId: job.jobId,
         })
       } catch (cause) {
         failJob(
@@ -955,6 +1126,10 @@ export default function AutoEditor({
 
       setProgress(null)
       setPhase("error")
+      updateStudioDiagnostics({
+        status: "สร้าง AI Worker ไม่สำเร็จ",
+        error: errorMessage(cause, "สร้าง AI Worker ไม่สำเร็จ"),
+      })
     }
   }
 
@@ -1018,6 +1193,12 @@ export default function AutoEditor({
           "ไม่พบข้อมูลเสียงสำหรับถอดคำพูด"
         )
       }
+
+      updateStudioDiagnostics({
+        audioDuration: audio.length / 16000,
+        sampleRate: 16000,
+        status: "กำลังวิเคราะห์เสียงภาษาไทย",
+      })
 
       setPhase("transcribing")
 
@@ -1225,7 +1406,18 @@ export default function AutoEditor({
       if (!isCurrent(job)) return
 
       setAlignmentWarning("")
+      const hasEstimatedCaptions = nextCaptions.some(caption => caption.estimated === true)
+      const finalTimingMode = hasEstimatedCaptions
+        ? "estimated"
+        : result.timingMode
+
+      setTimingMode(finalTimingMode)
       setCaptions(nextCaptions)
+      updateStudioDiagnostics({
+        timingMode: finalTimingMode,
+        captionCount: nextCaptions.length,
+        status: "สร้างคำบรรยายสำเร็จ",
+      })
 
       await render(job, nextCaptions)
     } catch (cause) {
@@ -1344,6 +1536,11 @@ export default function AutoEditor({
       setStatus(
         "สร้างวิดีโอพร้อมคำบรรยายสำเร็จ"
       )
+      updateStudioDiagnostics({
+        captionCount: nextCaptions.length,
+        status: "สร้างวิดีโอพร้อมคำบรรยายสำเร็จ",
+        error: null,
+      })
 
       setPhase("done")
     } catch (cause) {
@@ -1351,14 +1548,17 @@ export default function AutoEditor({
 
       setProgress(null)
 
+      const renderError = errorMessage(cause, "สร้างวิดีโอไม่สำเร็จ")
       setError(
-        errorMessage(
-          cause,
-          "สร้างวิดีโอไม่สำเร็จ"
-        ) +
+        renderError +
         " — ข้อความที่ AI สร้างไว้ยังอยู่ " +
         "คุณสามารถเปิดแก้ไขใน PRO EDITOR ได้"
       )
+      updateStudioDiagnostics({
+        status: "Render ไม่สำเร็จ แต่คำบรรยายยังอยู่",
+        error: renderError,
+        captionCount: nextCaptions.length,
+      })
 
       setPhase("error")
     }
@@ -1370,6 +1570,8 @@ export default function AutoEditor({
 
   function cancelProcessing() {
     stopCurrentJob()
+    resetStudioDiagnostics()
+    updateStudioDiagnostics({ status: "ยกเลิกการประมวลผลแล้ว" })
 
     const context = audioContextRef.current
 
@@ -1419,6 +1621,10 @@ export default function AutoEditor({
       captions,
       fps: jobFps(),
       captionSource,
+      timingMode: captions.some(caption => caption.timingMode === "estimated")
+        ? "estimated"
+        : timingMode ?? "word",
+      originalScript: jobRef.current?.script ?? script,
     })
   }
 
@@ -1467,7 +1673,7 @@ export default function AutoEditor({
 
         <button
           className="auto-pro-link"
-          disabled={busy}
+          disabled={busy && !canEdit}
           onClick={() => {
             if (canEdit) {
               openInProEditor()
@@ -1755,7 +1961,7 @@ export default function AutoEditor({
               </div>
             )}
 
-            {canEdit && !busy && (
+            {canEdit && (
               <button
                 className="auto-secondary"
                 onClick={openInProEditor}
@@ -1865,6 +2071,40 @@ export default function AutoEditor({
               >
                 สร้างคลิปใหม่
               </button>
+            </div>
+          </section>
+        )}
+
+        {captions.length > 0 && (
+          <section className="auto-caption-summary">
+            <div className="auto-caption-heading">
+              <div>
+                <b>คำบรรยายที่ AI สร้าง</b>
+                <small>ทั้งหมด {captions.length} ช่วง</small>
+              </div>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="auto-secondary"
+                  onClick={openInProEditor}
+                >
+                  แก้ไขข้อความใน PRO EDITOR
+                </button>
+              )}
+            </div>
+            <div className="auto-caption-items">
+              {captions.map((caption, index) => (
+                <article className="auto-caption-item" key={caption.id}>
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  <div>
+                    <small>
+                      {caption.start.toFixed(2)} – {caption.end.toFixed(2)} วินาที
+                      {caption.estimated ? " · เวลาประมาณ" : ""}
+                    </small>
+                    <p>{caption.text}</p>
+                  </div>
+                </article>
+              ))}
             </div>
           </section>
         )}

@@ -9,7 +9,7 @@ export interface Subtitle {
   estimated?: boolean
   sourceStart?: number
   sourceEnd?: number
-  timingSource?: 'audio-assisted' | 'text-estimate' | 'srt' | 'manual'
+  timingSource?: 'audio-assisted' | 'text-estimate' | 'srt' | 'manual' | 'asr-word' | 'asr-segment' | 'asr-estimated'
   source?: 'ai' | 'manual'
   style?: ProjectSettings['subtitleStyle']
 }
