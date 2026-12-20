@@ -1712,13 +1712,12 @@ export default function AutoEditor({
             PAI AUTO EDITOR
           </span>
 
-          <h1>สร้างคลิปพร้อมคำบรรยายอัตโนมัติ</h1>
+          <h1>AI SCRIPT SYNC — จับข้อความให้ตรงเสียง</h1>
 
           <p>
-            เพิ่มวิดีโอและเสียงพากย์
-            แล้วให้ AI ถอดเสียงภาษาไทย
-            จัดข้อความตามเสียง
-            และสร้างคลิปให้โดยอัตโนมัติ
+            เลือกคลิปสินค้า เสียงพากย์ และบทพูด
+            ให้ AI วิเคราะห์เสียงจริง จับคู่ข้อความ
+            และแบ่งคำบรรยายก่อนดูตัวอย่างและส่งออก
           </p>
         </div>
 
@@ -1730,6 +1729,21 @@ export default function AutoEditor({
 
         {phase !== "done" ? (
           <section className="auto-work-card">
+            <AutoModeSelector
+              mode={mode}
+              disabled={busy || phase === "consent"}
+              onChange={nextMode => {
+                if (nextMode === mode) return
+                if ((captions.length > 0 || alignmentResult) && !window.confirm("การเปลี่ยนโหมดจะต้องวิเคราะห์ใหม่ แต่ไฟล์และบทพูดที่กรอกไว้จะยังคงอยู่ ต้องการเปลี่ยนโหมดหรือไม่?")) return
+                resetResult()
+                setMode(nextMode)
+                setError("")
+                setStatus(nextMode === "script-sync"
+                  ? "วางบทพูดต้นฉบับเพื่อเริ่มจับข้อความให้ตรงเสียง"
+                  : "เลือกวิดีโอและเสียงเพื่อถอดเสียงอัตโนมัติ")
+              }}
+            />
+
             <div className="auto-upload-grid">
               <label className="auto-upload-field">
                 <span className="auto-field-title">
@@ -1806,34 +1820,72 @@ export default function AutoEditor({
               </label>
             </div>
 
-            <label className="auto-script-field">
-              <span className="auto-field-title">
-                3. บทพูดต้นฉบับ
-                <small> ไม่บังคับ</small>
-              </span>
+            <ScriptInput
+              mode={mode}
+              value={script}
+              disabled={busy || phase === "consent"}
+              onChange={value => {
+                if (value === script) return
+                if (captions.some(item => item.manuallyEdited) &&
+                  !window.confirm("การแก้บทพูดจะต้องจับคู่ข้อความใหม่และอาจเปลี่ยนคำบรรยายที่แก้ไขไว้ ต้องการดำเนินการหรือไม่?")) return
+                resetResult()
+                setScript(value)
+              }}
+            />
 
-              <textarea
-                rows={4}
-                disabled={
-                  busy || phase === "consent"
+            <CaptionPresetSelector
+              preset={preset}
+              settings={captionSettings}
+              disabled={busy || phase === "consent"}
+              onPresetChange={nextPreset => {
+                if (nextPreset === preset) return
+                if (captions.some(item => item.manuallyEdited) &&
+                  !window.confirm("การแบ่งข้อความใหม่อาจเปลี่ยนข้อความที่คุณแก้ไขไว้ ต้องการแบ่งใหม่จากผลวิเคราะห์เดิมหรือไม่?")) return
+                const nextSettings = createCaptionSettings(nextPreset)
+                setPreset(nextPreset)
+                setCaptionSettings(nextSettings)
+                if (alignmentResult) {
+                  const next = createCaptionBlocks(alignmentResult, nextSettings, makeMeasureText())
+                  setCaptions(next.map(item => ({
+                    ...item,
+                    timingMode: item.estimated ? "estimated" : item.timingSource === "asr-segment" ? "segment" : "word",
+                  })))
+                  clearRenderedVideo()
+                  setReviewAcknowledged(false)
+                  setPhase(alignmentResult.unmatchedTokenCount || alignmentResult.numericMismatches.length ? "review-required" : "preview-ready")
                 }
-                value={script}
-                onChange={event => {
-                  if (
-                    phase === "alignment" ||
-                    phase === "error" ||
-                    captions.length > 0
-                  ) {
-                    resetResult()
-                  }
-
-                  setScript(event.target.value)
-                }}
-                placeholder="เว้นว่างได้เลย AI จะฟังเสียงและสร้างข้อความให้โดยอัตโนมัติ..."
-              />
-            </label>
+              }}
+              onSettingsChange={nextSettings => {
+                const validated = validateCaptionSettings(nextSettings)
+                setCaptionSettings(validated)
+                if (alignmentResult) {
+                  const next = createCaptionBlocks(alignmentResult, validated, makeMeasureText())
+                  setCaptions(next.map(item => ({
+                    ...item,
+                    timingMode: item.estimated ? "estimated" : item.timingSource === "asr-segment" ? "segment" : "word",
+                  })))
+                  clearRenderedVideo()
+                  setReviewAcknowledged(false)
+                  setPhase("review-required")
+                }
+              }}
+            />
 
             <div className="auto-options-row">
+              <label>
+                ความละเอียด
+                <select
+                  value={resolution}
+                  disabled={busy || phase === "consent"}
+                  onChange={event => {
+                    setResolution(Number(event.target.value) as 720 | 1080)
+                    clearRenderedVideo()
+                  }}
+                >
+                  <option value={1080}>1080p</option>
+                  <option value={720}>720p</option>
+                </select>
+              </label>
               <label>
                 เฟรมเรตส่งออก
 
@@ -1893,6 +1945,10 @@ export default function AutoEditor({
                       : "ใช้โมเดลประมวลผลภายในอุปกรณ์"}
                 </small>
               </div>
+            )}
+
+            {phase === "review-required" && alignmentResult && (
+              <AlignmentSummary result={alignmentResult} />
             )}
 
             {phase === "alignment" &&
@@ -1972,6 +2028,24 @@ export default function AutoEditor({
               </div>
             )}
 
+            {phase === "review-required" && alignmentWarning && (
+              <div className="auto-warning" role="status">
+                {alignmentWarning}
+                {captions.length > 0 && (
+                  <button type="button" className="auto-secondary" onClick={() => {
+                    setReviewAcknowledged(true)
+                    setPhase("preview-ready")
+                    setStatus("ยืนยันใช้เฉพาะข้อความที่จับเวลาได้แล้ว")
+                  }}>
+                    ใช้เฉพาะข้อความที่จับเวลาได้
+                  </button>
+                )}
+                <button type="button" className="auto-secondary" onClick={useAiTranscript}>
+                  ใช้ข้อความที่ AI ถอดได้แทน
+                </button>
+              </div>
+            )}
+
             {error && (
               <div
                 className="auto-error"
@@ -2008,7 +2082,9 @@ export default function AutoEditor({
                     ? "กำลังประมวลผล..."
                     : phase === "error"
                       ? "ลองประมวลผลอีกครั้ง"
-                      : "เริ่มตัดต่ออัตโนมัติ"}
+                      : mode === "script-sync"
+                        ? "เริ่มจับข้อความให้ตรงเสียง"
+                        : "เริ่มถอดเสียงเป็นข้อความ"}
                 </button>
               )
             )}
@@ -2096,37 +2172,45 @@ export default function AutoEditor({
         )}
 
         {captions.length > 0 && (
-          <section className="auto-caption-summary">
-            <div className="auto-caption-heading">
-              <div>
-                <b>คำบรรยายที่ AI สร้าง</b>
-                <small>ทั้งหมด {captions.length} ช่วง</small>
-              </div>
-              {canEdit && (
-                <button
-                  type="button"
-                  className="auto-secondary"
-                  onClick={openInProEditor}
-                >
-                  แก้ไขข้อความใน PRO EDITOR
-                </button>
-              )}
+          <>
+            <AutoPreview
+              video={video!}
+              narration={narration!}
+              captions={captions}
+              onSeek={time => setPreviewTime(time)}
+            />
+            <QuickCaptionEditor
+              captions={captions}
+              currentTime={previewTime}
+              disabled={busy}
+              onSeek={setPreviewTime}
+              onChange={nextCaptions => {
+                clearRenderedVideo()
+                setCaptions(nextCaptions)
+                setPhase("preview-ready")
+                updateStudioDiagnostics({
+                  captionCount: nextCaptions.length,
+                  status: "แก้ไขคำบรรยายแล้ว กรุณาส่งออกใหม่",
+                })
+              }}
+            />
+            <div className="auto-preview-actions">
+              <button
+                type="button"
+                className="auto-primary"
+                disabled={busy || (phase === "review-required" && !reviewAcknowledged) || captions.length === 0 || !jobRef.current}
+                onClick={() => {
+                  const activeJob = jobRef.current
+                  if (activeJob && captions.length) void render(activeJob, captions)
+                }}
+              >
+                ส่งออกวิดีโอ
+              </button>
+              <button type="button" className="auto-secondary" onClick={openInProEditor}>
+                เปิดแก้ไขต่อใน PRO EDITOR
+              </button>
             </div>
-            <div className="auto-caption-items">
-              {captions.map((caption, index) => (
-                <article className="auto-caption-item" key={caption.id}>
-                  <span>{String(index + 1).padStart(2, "0")}</span>
-                  <div>
-                    <small>
-                      {caption.start.toFixed(2)} – {caption.end.toFixed(2)} วินาที
-                      {caption.estimated ? " · เวลาประมาณ" : ""}
-                    </small>
-                    <p>{caption.text}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
+          </>
         )}
 
         <div className="auto-footnote">
