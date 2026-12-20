@@ -1,4 +1,5 @@
 import type { Caption } from "../../auto-editor/subtitles";
+import { createManualCaptionAtTime } from "../../auto-editor/quick-caption";
 import { splitTextAtWordBoundary } from "../../subtitles";
 
 function uid(): string {
@@ -17,6 +18,7 @@ export default function QuickCaptionEditor({
   function update(id: string, patch: Partial<Caption>) {
     onChange(captions.map(item => item.id === id ? { ...item, ...patch } : item));
   }
+
   function split(item: Caption) {
     const parts = splitTextAtWordBoundary(item.text);
     if (!parts) return;
@@ -32,6 +34,7 @@ export default function QuickCaptionEditor({
     const index = captions.findIndex(value => value.id === item.id);
     onChange([...captions.slice(0, index), first, second, ...captions.slice(index + 1)]);
   }
+
   function merge(index: number) {
     if (index >= captions.length - 1) return;
     const first = captions[index], second = captions[index + 1];
@@ -41,6 +44,7 @@ export default function QuickCaptionEditor({
         ...first,
         text: `${first.text}${/[A-Za-z0-9]$/u.test(first.text) && /^[A-Za-z0-9]/u.test(second.text) ? " " : ""}${second.text}`,
         end: second.end,
+        timingMode: undefined,
         timingSource: "manual",
         manuallyEdited: true,
         estimated: first.estimated || second.estimated,
@@ -51,15 +55,24 @@ export default function QuickCaptionEditor({
       ...captions.slice(index + 2),
     ]);
   }
+
   return (
     <section className="auto-quick-editor">
       <div className="auto-caption-heading">
         <div><b>แก้ไขคำบรรยาย</b><small>{captions.length} ช่วง · เลือกเพื่อเลื่อนไปยังเวลาเริ่ม</small></div>
-        <button type="button" className="auto-secondary" disabled={disabled} onClick={() => onChange([...captions, {
-          id: uid(), text: "", start: currentTime, end: currentTime + 0.8,
-          estimated: false, timingMode: "word", timingSource: "manual",
-          manuallyEdited: true, needsReview: true, scriptTokenIds: [], asrTokenIds: [],
-        }])}>เพิ่มคำบรรยาย</button>
+        <button
+          type="button"
+          className="auto-secondary"
+          disabled={disabled}
+          onClick={() => {
+            const next = createManualCaptionAtTime(captions, currentTime, uid());
+            if (!next) {
+              window.alert("ตำแหน่งนี้ไม่มีช่วงเวลาว่างพอสำหรับเพิ่มคำบรรยาย กรุณาเลือกเวลาอื่น");
+              return;
+            }
+            onChange(next);
+          }}
+        >เพิ่มคำบรรยาย</button>
       </div>
       <div className="auto-caption-items">
         {captions.map((caption, index) => (
@@ -69,8 +82,8 @@ export default function QuickCaptionEditor({
               <small>{caption.start.toFixed(2)} – {caption.end.toFixed(2)} วินาที{caption.estimated ? " · เวลาประมาณ" : ""}{caption.needsReview ? " · ต้องตรวจ" : ""}</small>
               <textarea rows={2} disabled={disabled} value={caption.text} aria-label={`ข้อความคำบรรยาย ${index + 1}`} onChange={event => update(caption.id, { text: event.target.value, manuallyEdited: true })}/>
               <div className="auto-quick-caption-actions">
-                <label>เริ่ม<input type="number" min={0} step={0.01} disabled={disabled} value={Number(caption.start.toFixed(2))} onChange={event => update(caption.id, { start: Number(event.target.value), timingSource: "manual", manuallyEdited: true, estimated: false })}/></label>
-                <label>จบ<input type="number" min={0} step={0.01} disabled={disabled} value={Number(caption.end.toFixed(2))} onChange={event => update(caption.id, { end: Number(event.target.value), timingSource: "manual", manuallyEdited: true, estimated: false })}/></label>
+                <label>เริ่ม<input type="number" min={0} step={0.01} disabled={disabled} value={Number(caption.start.toFixed(2))} onChange={event => update(caption.id, { start: Number(event.target.value), timingMode: undefined, timingSource: "manual", manuallyEdited: true, estimated: false })}/></label>
+                <label>จบ<input type="number" min={0} step={0.01} disabled={disabled} value={Number(caption.end.toFixed(2))} onChange={event => update(caption.id, { end: Number(event.target.value), timingMode: undefined, timingSource: "manual", manuallyEdited: true, estimated: false })}/></label>
                 <button type="button" className="auto-secondary" onClick={() => onSeek(caption.start)}>ไปยังเวลา</button>
                 <button type="button" className="auto-secondary" disabled={disabled} onClick={() => split(caption)}>แบ่ง</button>
                 <button type="button" className="auto-secondary" disabled={disabled || index === captions.length - 1} onClick={() => merge(index)}>รวมถัดไป</button>
