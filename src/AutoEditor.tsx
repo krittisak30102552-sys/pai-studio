@@ -6,6 +6,22 @@ import {
   updateStudioDiagnostics,
 } from "./studio-diagnostics"
 import { getWorkerIdentityError } from "./auto-editor/worker-identity"
+import {
+  alignScriptToTranscript,
+  createCaptionBlocks,
+  createCaptionSettings,
+  validateCaptionSettings,
+  type AutoEditorMode,
+  type CaptionPreset,
+  type CaptionSettings,
+  type ScriptAlignmentResult,
+} from "./auto-editor/script-sync"
+import AutoModeSelector from "./components/auto-editor/AutoModeSelector"
+import ScriptInput from "./components/auto-editor/ScriptInput"
+import CaptionPresetSelector from "./components/auto-editor/CaptionPresetSelector"
+import AlignmentSummary from "./components/auto-editor/AlignmentSummary"
+import QuickCaptionEditor from "./components/auto-editor/QuickCaptionEditor"
+import AutoPreview from "./components/auto-editor/AutoPreview"
 
 import { alignOriginalScript } from "./auto-editor/alignment"
 
@@ -35,6 +51,11 @@ export interface AutoEditorProject {
   fps: 30 | 60
   captionSource: "ai" | "manual"
   timingMode?: "word" | "segment" | "estimated"
+  mode?: AutoEditorMode
+  segments?: TimedWord[]
+  alignment?: ScriptAlignmentResult
+  captionSettings?: CaptionSettings
+  resolution?: 720 | 1080
 }
 
 interface AutoEditorProps {
@@ -62,6 +83,8 @@ type Phase =
   | "transcribing"
   | "grouping"
   | "alignment"
+  | "review-required"
+  | "preview-ready"
   | "rendering"
   | "done"
   | "error"
@@ -81,6 +104,8 @@ interface TranscriptionData {
   modelRevision?: string
   dtype?: string
   device?: string
+  audioDuration?: number
+  sampleRate?: number
 }
 
 type WorkerMessage =
@@ -123,6 +148,8 @@ type WorkerMessage =
       timingWarnings?: number
       droppedWords?: number
       processingSeconds?: number
+      audioDuration?: number
+      sampleRate?: number
       modelId?: string
       modelRevision?: string
       dtype?: string
@@ -139,6 +166,8 @@ type WorkerMessage =
       timingWarnings?: number
       droppedWords?: number
       processingSeconds?: number
+      audioDuration?: number
+      sampleRate?: number
       fallbackReason?: string
       modelId?: string
       modelRevision?: string
@@ -191,6 +220,8 @@ interface ProcessingJob {
   narration: File
   script: string
   fps: 30 | 60
+  mode: AutoEditorMode
+  resolution: 720 | 1080
   workerIdentityVerified: boolean
   handshakeTimer: number | null
 }
@@ -523,6 +554,13 @@ export default function AutoEditor({
     useState<File | null>(null)
 
   const [script, setScript] = useState("")
+  const [mode, setMode] = useState<AutoEditorMode>("script-sync")
+  const [preset, setPreset] = useState<CaptionPreset>("tiktok")
+  const [captionSettings, setCaptionSettings] = useState<CaptionSettings>(() => createCaptionSettings("tiktok"))
+  const [alignmentResult, setAlignmentResult] = useState<ScriptAlignmentResult | null>(null)
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false)
+  const [resolution, setResolution] = useState<720 | 1080>(1080)
+  const [previewTime, setPreviewTime] = useState(0)
 
   const [fps, setFps] =
     useState<30 | 60>(60)
@@ -543,6 +581,9 @@ export default function AutoEditor({
     useState("")
 
   const [recognizedWords, setRecognizedWords] =
+    useState<TimedWord[]>([])
+
+  const [recognizedSegments, setRecognizedSegments] =
     useState<TimedWord[]>([])
 
   const [captions, setCaptions] =
@@ -612,7 +653,8 @@ export default function AutoEditor({
   const canEdit =
     Boolean(video && narration) &&
     captions.length > 0 &&
-    phase !== "alignment"
+    phase !== "alignment" &&
+    phase !== "review-required"
 
   // ==========================================================
   // TIMER
@@ -716,8 +758,12 @@ export default function AutoEditor({
     pendingResultRef.current = null
 
     setCaptions([])
+    setAlignmentResult(null)
+    setReviewAcknowledged(false)
+    setPreviewTime(0)
     setRecognizedText("")
     setRecognizedWords([])
+    setRecognizedSegments([])
     setCaptionSource("ai")
     setAlignmentWarning("")
     setTimingNote("")
@@ -943,6 +989,8 @@ export default function AutoEditor({
             timingWarnings: message.timingWarnings,
             droppedWords: message.droppedWords,
             processingSeconds: message.processingSeconds,
+            audioDuration: message.audioDuration,
+            sampleRate: message.sampleRate,
             modelId: message.modelId,
             modelRevision: message.modelRevision,
             dtype: message.dtype,
@@ -983,6 +1031,8 @@ export default function AutoEditor({
             timingWarnings: message.timingWarnings,
             droppedWords: message.droppedWords,
             processingSeconds: message.processingSeconds,
+            audioDuration: message.audioDuration,
+            sampleRate: message.sampleRate,
             fallbackReason: message.fallbackReason,
             modelId: message.modelId,
             modelRevision: message.modelRevision,
@@ -1051,10 +1101,11 @@ export default function AutoEditor({
     if (busy) return
 
     if (!video || !narration) {
-      setError(
-        "กรุณาเลือกทั้งวิดีโอและเสียงพากย์ก่อน"
-      )
-
+      setError("กรุณาเลือกทั้งวิดีโอและเสียงพากย์ก่อน")
+      return
+    }
+    if (mode === "script-sync" && !script.trim()) {
+      setError("กรุณาวางบทพูดต้นฉบับ หรือเปลี่ยนไปใช้โหมดถอดเสียงเป็นข้อความ")
       return
     }
 
@@ -1087,6 +1138,8 @@ export default function AutoEditor({
         narration,
         script,
         fps,
+        mode,
+        resolution,
         workerIdentityVerified: false,
         handshakeTimer: null,
       }
@@ -1243,6 +1296,7 @@ export default function AutoEditor({
 
     setRecognizedText(result.text)
     setRecognizedWords(result.words)
+    setRecognizedSegments(result.segments)
     setTimingMode(result.timingMode)
 
     setAiSeconds(
