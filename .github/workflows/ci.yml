@@ -27,6 +27,13 @@ jobs:
       - name: Set build identity
         shell: bash
         run: echo "PAI_BUILD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Dependency audit (report only)
+        shell: bash
+        run: |
+          npm audit --json > .audit-full.json || true
+          npm audit --omit=dev --json > .audit-production.json || true
+          node scripts/print-audit.mjs .audit-full.json .audit-production.json
+          rm -f .audit-full.json .audit-production.json
       - name: Run automated tests
         run: npm test
       - name: TypeScript and production build
