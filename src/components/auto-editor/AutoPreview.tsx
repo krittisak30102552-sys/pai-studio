@@ -1,1 +1,179 @@
-import{useEffect,useRef,useState}from"react";import type{Caption}from"../../auto-editor/subtitles";export default function AutoPreview({video,narration,captions,onSeek}:{video:File;narration:File;captions:Caption[];onSeek?:(t:number)=>void}){const vr=useRef<HTMLVideoElement>(null),ar=useRef<HTMLAudioElement>(null),raf=useRef(0);const[vUrl,setV]=useState(""),[aUrl,setA]=useState(""),[time,setTime]=useState(0),[duration,setDuration]=useState(0),[vDuration,setVDuration]=useState(0),[playing,setPlaying]=useState(false),[error,setError]=useState("");useEffect(()=>{const v=URL.createObjectURL(video),a=URL.createObjectURL(narration);setV(v);setA(a);return()=>{cancelAnimationFrame(raf.current);URL.revokeObjectURL(v);URL.revokeObjectURL(a);};},[video,narration]);useEffect(()=>{if(!playing){cancelAnimationFrame(raf.current);return;}const tick=()=>{const a=ar.current,v=vr.current;if(!a||!v)return;setTime(a.currentTime);onSeek?.(a.currentTime);if(v.duration>0&&a.currentTime>=v.duration)v.pause();if(a.ended){v.pause();setPlaying(false);return;}raf.current=requestAnimationFrame(tick);};raf.current=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf.current);},[playing,onSeek]);async function toggle(){const a=ar.current,v=vr.current;if(!a||!v)return;if(playing){a.pause();v.pause();setPlaying(false);return;}try{setError("");if(a.ended||a.currentTime>=a.duration){a.currentTime=0;v.currentTime=0;}const p=[a.play(),v.currentTime<v.duration?v.play():Promise.resolve()];await Promise.all(p);setPlaying(true);}catch(e){a.pause();v.pause();setPlaying(false);setError(e instanceof Error?e.message:"เล่นตัวอย่างไม่ได้");}}function seek(t:number){const a=ar.current,v=vr.current;if(a)a.currentTime=t;if(v&&v.duration>0){v.currentTime=Math.min(t,Math.max(0,v.duration-.04));if(t>=v.duration)v.pause();else if(playing)void v.play().catch(()=>undefined);}setTime(t);onSeek?.(t);}const active=captions.find(c=>time>=c.start&&time<c.end);return <section className="auto-preview-card"><div className="auto-preview-heading"><b>ตัวอย่างวิดีโอก่อนส่งออก</b><small>{time.toFixed(2)} / {duration.toFixed(2)} วินาที</small></div><div className="auto-preview-stage"><video ref={vr} src={vUrl} muted playsInline preload="metadata" onLoadedMetadata={e=>setVDuration(e.currentTarget.duration||0)}/>{active&&<div className="auto-preview-caption">{active.text}</div>}</div><audio ref={ar} src={aUrl} preload="metadata" onLoadedMetadata={e=>setDuration(e.currentTarget.duration||0)} onEnded={()=>{vr.current?.pause();setPlaying(false);}}/><div className="auto-preview-controls"><button type="button" className="auto-secondary" onClick={()=>void toggle()}>{playing?"หยุดชั่วคราว":"เล่นตัวอย่าง"}</button><input type="range" aria-label="เวลาเล่นตัวอย่าง" min={0} max={Math.max(duration,.01)} step={.01} value={Math.min(time,duration||0)} disabled={!duration} onChange={e=>seek(Number(e.target.value))}/></div>{error&&<p role="alert" className="auto-warning">{error}</p>}<small>เสียงพากย์ {duration.toFixed(2)} วินาที · วิดีโอ {vDuration.toFixed(2)} วินาที</small></section>;}
+import { useEffect, useRef, useState } from "react";
+import type { Caption } from "../../auto-editor/subtitles";
+
+export default function AutoPreview({
+  video,
+  narration,
+  captions,
+  onSeek,
+  seekRequest,
+}: {
+  video: File;
+  narration: File;
+  captions: Caption[];
+  onSeek?: (time: number) => void;
+  seekRequest?: { time: number; id: number };
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const frameRef = useRef(0);
+  const onSeekRef = useRef(onSeek);
+  const lastReportedRef = useRef(-1);
+  onSeekRef.current = onSeek;
+
+  const [videoUrl, setVideoUrl] = useState("");
+  const [audioUrl, setAudioUrl] = useState("");
+  const [currentTime, setCurrentTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const nextVideoUrl = URL.createObjectURL(video);
+    const nextAudioUrl = URL.createObjectURL(narration);
+    setVideoUrl(nextVideoUrl);
+    setAudioUrl(nextAudioUrl);
+    setCurrentTime(0);
+    setPlaying(false);
+    return () => {
+      cancelAnimationFrame(frameRef.current);
+      URL.revokeObjectURL(nextVideoUrl);
+      URL.revokeObjectURL(nextAudioUrl);
+    };
+  }, [video, narration]);
+
+  useEffect(() => {
+    if (!playing) {
+      cancelAnimationFrame(frameRef.current);
+      return;
+    }
+    const update = () => {
+      const audio = audioRef.current;
+      const visual = videoRef.current;
+      if (!audio || !visual) return;
+
+      const time = audio.currentTime;
+      setCurrentTime(time);
+      if (time - lastReportedRef.current >= 0.2 || time < lastReportedRef.current) {
+        lastReportedRef.current = time;
+        onSeekRef.current?.(time);
+      }
+
+      // Narration is the project clock. Hold the last decoded frame if video ends first.
+      if (Number.isFinite(visual.duration) && visual.duration > 0 && time >= visual.duration) {
+        visual.pause();
+      }
+      if (audio.ended) {
+        visual.pause();
+        setPlaying(false);
+        return;
+      }
+      frameRef.current = requestAnimationFrame(update);
+    };
+    frameRef.current = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(frameRef.current);
+  }, [playing]);
+
+  function seek(time: number) {
+    const audio = audioRef.current;
+    const visual = videoRef.current;
+    const target = Math.max(0, Math.min(audioDuration || time, time));
+    if (audio) audio.currentTime = target;
+    if (visual && Number.isFinite(visual.duration) && visual.duration > 0) {
+      visual.currentTime = Math.min(target, Math.max(0, visual.duration - 0.04));
+      if (target >= visual.duration) visual.pause();
+      else if (playing) void visual.play().catch(() => undefined);
+    }
+    setCurrentTime(target);
+    lastReportedRef.current = target;
+    onSeekRef.current?.(target);
+  }
+
+  useEffect(() => {
+    if (seekRequest) seek(seekRequest.time);
+    // Seek only on an explicit request ID; clock updates do not feed this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seekRequest?.id]);
+
+  async function togglePlayback() {
+    const audio = audioRef.current;
+    const visual = videoRef.current;
+    if (!audio || !visual) return;
+
+    if (playing) {
+      audio.pause();
+      visual.pause();
+      setPlaying(false);
+      return;
+    }
+
+    setError("");
+    try {
+      if (audio.ended || (audioDuration > 0 && audio.currentTime >= audioDuration)) {
+        audio.currentTime = 0;
+        visual.currentTime = 0;
+      }
+      const audioPlay = audio.play();
+      const videoPlay = visual.currentTime < visual.duration
+        ? visual.play()
+        : Promise.resolve();
+      await Promise.all([audioPlay, videoPlay]);
+      setPlaying(true);
+    } catch (cause) {
+      audio.pause();
+      visual.pause();
+      setPlaying(false);
+      setError(cause instanceof Error ? cause.message : "ไม่สามารถเล่นตัวอย่างได้");
+    }
+  }
+
+  const active = captions.find(item => currentTime >= item.start && currentTime < item.end);
+
+  return (
+    <section className="auto-preview-card">
+      <div className="auto-preview-heading">
+        <div><b>ตัวอย่างวิดีโอก่อนส่งออก</b><small>เล่นภาพและเสียงจากไฟล์ต้นฉบับ</small></div>
+        <small>{currentTime.toFixed(2)} / {audioDuration.toFixed(2)} วินาที</small>
+      </div>
+      <div className="auto-preview-stage">
+        <video
+          ref={videoRef}
+          src={videoUrl}
+          muted
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={event => setVideoDuration(event.currentTarget.duration || 0)}
+        />
+        {active && <div className="auto-preview-caption">{active.text}</div>}
+      </div>
+      <audio
+        ref={audioRef}
+        src={audioUrl}
+        preload="metadata"
+        onLoadedMetadata={event => setAudioDuration(event.currentTarget.duration || 0)}
+        onEnded={() => {
+          videoRef.current?.pause();
+          setPlaying(false);
+        }}
+      />
+      <div className="auto-preview-controls">
+        <button type="button" className="auto-secondary" onClick={() => void togglePlayback()}>
+          {playing ? "หยุดชั่วคราว" : "เล่นตัวอย่าง"}
+        </button>
+        <input
+          type="range"
+          aria-label="ตำแหน่งการเล่นตัวอย่าง"
+          min={0}
+          max={Math.max(audioDuration, 0.01)}
+          step={0.01}
+          value={Math.min(currentTime, audioDuration || 0)}
+          disabled={!audioDuration}
+          onChange={event => seek(Number(event.target.value))}
+        />
+      </div>
+      {error && <p className="auto-warning" role="alert">{error}</p>}
+      <small>เสียงพากย์ {audioDuration.toFixed(2)} วินาที · วิดีโอ {videoDuration.toFixed(2)} วินาที</small>
+    </section>
+  );
+}
