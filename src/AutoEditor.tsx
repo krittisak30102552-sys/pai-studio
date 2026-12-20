@@ -1361,6 +1361,8 @@ export default function AutoEditor({
   ) {
     if (!isCurrent(job)) return
 
+    clearRenderedVideo()
+
     try {
       setPhase("grouping")
       setProgress(null)
@@ -1651,9 +1653,13 @@ export default function AutoEditor({
   // ==========================================================
 
   function cancelProcessing() {
+    const wasExporting = phase === "rendering"
     stopCurrentJob()
     resetStudioDiagnostics()
-    updateStudioDiagnostics({ status: "ยกเลิกการประมวลผลแล้ว" })
+    updateStudioDiagnostics({
+      status: "ยกเลิกการประมวลผลแล้ว",
+      exportStatus: wasExporting ? "cancelled" : "idle",
+    })
 
     const context = audioContextRef.current
 
