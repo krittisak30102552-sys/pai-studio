@@ -653,8 +653,7 @@ export default function AutoEditor({
   const canEdit =
     Boolean(video && narration) &&
     captions.length > 0 &&
-    phase !== "alignment" &&
-    phase !== "review-required"
+    phase !== "alignment"
 
   // ==========================================================
   // TIMER
@@ -1514,6 +1513,7 @@ export default function AutoEditor({
         audioContext,
         captions: nextCaptions,
         fps: job.fps,
+        resolution: job.resolution,
         signal: controller.signal,
 
         onStatus: message => {
@@ -1623,28 +1623,28 @@ export default function AutoEditor({
   }
 
   function openInProEditor() {
-    if (
-      !video ||
-      !narration ||
-      !captions.length
-    ) {
-      return
-    }
-
+    if (!video || !narration || !captions.length) return
+    const activeJob = jobRef.current
+    const selectedFps = activeJob?.fps ?? fps
     stopCurrentJob()
 
     onOpenProEditor({
       video,
       narration,
       transcript: recognizedText,
+      originalScript: script,
       words: recognizedWords,
+      segments: recognizedSegments,
       captions,
-      fps: jobFps(),
+      fps: selectedFps,
       captionSource,
-      timingMode: captions.some(caption => caption.timingMode === "estimated")
+      mode,
+      alignment: alignmentResult ?? undefined,
+      captionSettings,
+      resolution,
+      timingMode: captions.some(caption => caption.estimated)
         ? "estimated"
         : timingMode ?? "word",
-      originalScript: jobRef.current?.script ?? script,
     })
   }
 
@@ -1663,6 +1663,7 @@ export default function AutoEditor({
 
   const canStart =
     Boolean(video && narration) &&
+    (mode === "auto-transcribe" || Boolean(script.trim())) &&
     !busy &&
     phase !== "consent"
 
