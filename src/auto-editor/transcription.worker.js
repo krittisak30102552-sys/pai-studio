@@ -119,14 +119,26 @@ self.onmessage = async event => {
       if (canceled) return;
 
       const chunks = Array.isArray(output?.chunks) ? output.chunks : [];
+      const audioDuration = message.audio.length / 16000;
+      const rawWords = chunks.map(chunk => ({
+        text: String(chunk?.text || ""),
+        start: Array.isArray(chunk?.timestamp) ? Number(chunk.timestamp[0]) : NaN,
+        end: Array.isArray(chunk?.timestamp) ? Number(chunk.timestamp[1]) : NaN,
+      }));
+      const words = rawWords.map((word, index) => {
+        const nextStart = rawWords.slice(index + 1).find(item => Number.isFinite(item.start))?.start;
+        const resolvedEnd = Number.isFinite(word.end) ? word.end : Number.isFinite(nextStart) ? nextStart : audioDuration;
+        return { ...word, end: Math.min(audioDuration, resolvedEnd) };
+      }).filter(word =>
+        word.text.trim() &&
+        Number.isFinite(word.start) &&
+        Number.isFinite(word.end) &&
+        word.end > word.start
+      ).sort((a, b) => a.start - b.start);
       send({
         type: "transcribed",
         text: String(output?.text || ""),
-        words: chunks.map(chunk => ({
-          text: String(chunk?.text || ""),
-          start: Array.isArray(chunk?.timestamp) ? Number(chunk.timestamp[0]) : NaN,
-          end: Array.isArray(chunk?.timestamp) ? Number(chunk.timestamp[1]) : NaN,
-        })).filter(word => word.text.trim() && Number.isFinite(word.start) && Number.isFinite(word.end) && word.end > word.start),
+        words,
       });
     } catch (error) {
       if (!canceled) send({ type: "error", message: error instanceof Error ? error.message : "ถอดเสียงไม่สำเร็จ" });

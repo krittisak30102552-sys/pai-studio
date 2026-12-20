@@ -3,6 +3,7 @@ import { wrapThaiText, type Caption } from "./subtitles"
 export interface RenderOptions {
   video: File
   narration: File
+  audioContext: AudioContext
   captions: Caption[]
   fps: 30 | 60
   signal: AbortSignal
@@ -52,11 +53,16 @@ function drawCaption(
   width: number,
   height: number,
 ) {
-  const fontSize = 72
+  let fontSize = 72
   const maxWidth = width * 0.8
   context.save()
   context.font = `800 ${fontSize}px Kanit, "Noto Sans Thai", Tahoma, sans-serif`
-  const lines = wrapThaiText(caption.text, maxWidth, text => context.measureText(text).width, 2)
+  let lines = wrapThaiText(caption.text, maxWidth, text => context.measureText(text).width, 2)
+  while (fontSize > 48 && lines.some(line => context.measureText(line).width > maxWidth)) {
+    fontSize -= 4
+    context.font = `800 ${fontSize}px Kanit, "Noto Sans Thai", Tahoma, sans-serif`
+    lines = wrapThaiText(caption.text, maxWidth, text => context.measureText(text).width, 2)
+  }
   if (!lines.length) {
     context.restore()
     return
@@ -133,7 +139,7 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
   video.muted = true
   video.playsInline = true
 
-  let audioContext: AudioContext | null = null
+  const audioContext = options.audioContext
   let audioSource: AudioBufferSourceNode | null = null
   let recorder: MediaRecorder | null = null
   let canvasStream: MediaStream | null = null
@@ -148,10 +154,7 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
     }
 
     options.onStatus("กำลังเตรียมเสียงพากย์...")
-    const AudioContextCtor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioContextCtor) throw new Error("เบราว์เซอร์นี้ไม่รองรับ Web Audio API")
-    audioContext = new AudioContextCtor({ sampleRate: 48000 })
-    await audioContext.resume()
+    if (audioContext.state !== "running") await audioContext.resume()
     const audioBytes = await options.narration.arrayBuffer()
     const audioBuffer = await audioContext.decodeAudioData(audioBytes)
     const duration = audioBuffer.duration
@@ -179,6 +182,7 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
     })
 
     let lastFrameDrawn = false
+    let startAudioAt = 0
     const draw = () => {
       if (options.signal.aborted) {
         if (recorder?.state === "recording") recorder.stop()
@@ -208,8 +212,8 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
 
     if (options.signal.aborted) throw new DOMException("ยกเลิกการเรนเดอร์", "AbortError")
     options.onStatus("กำลังเรนเดอร์วิดีโอพร้อมเสียงและซับไตเติล...")
-    recorder.start(500)
     await video.play()
+    recorder.start(500)
     startAudioAt = audioContext.currentTime
     audioSource.start(startAudioAt)
     animationFrame = requestAnimationFrame(draw)

@@ -31,38 +31,27 @@ function formatBytes(bytes: number): string {
   return `ประมาณ ${(bytes / 1024 ** 2).toFixed(1)} MB`
 }
 
-function decodeAudioTo16k(file: File): Promise<Float32Array> {
-  return new Promise(async (resolve, reject) => {
-    let context: AudioContext | null = null
-    try {
-      const Ctor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-      if (!Ctor) throw new Error("เบราว์เซอร์นี้ไม่รองรับ Web Audio API")
-      context = new Ctor()
-      const decoded = await context.decodeAudioData(await file.arrayBuffer())
-      const sourceLength = decoded.length
-      const sourceRate = decoded.sampleRate
-      const targetLength = Math.max(1, Math.ceil(sourceLength * 16000 / sourceRate))
-      const mono = new Float32Array(sourceLength)
-      for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
-        const channelData = decoded.getChannelData(channel)
-        for (let index = 0; index < sourceLength; index++) mono[index] += channelData[index] / decoded.numberOfChannels
-      }
-      const output = new Float32Array(targetLength)
-      const ratio = sourceRate / 16000
-      for (let index = 0; index < targetLength; index++) {
-        const position = index * ratio
-        const left = Math.min(sourceLength - 1, Math.floor(position))
-        const right = Math.min(sourceLength - 1, left + 1)
-        const amount = position - left
-        output[index] = mono[left] * (1 - amount) + mono[right] * amount
-      }
-      resolve(output)
-    } catch (error) {
-      reject(error instanceof Error ? error : new Error("อ่านไฟล์เสียงไม่สำเร็จ"))
-    } finally {
-      if (context && context.state !== "closed") await context.close().catch(() => undefined)
-    }
-  })
+
+async function decodeAudioTo16k(file: File, context: AudioContext): Promise<Float32Array> {
+  const decoded = await context.decodeAudioData(await file.arrayBuffer())
+  const sourceLength = decoded.length
+  const sourceRate = decoded.sampleRate
+  const targetLength = Math.max(1, Math.ceil(sourceLength * 16000 / sourceRate))
+  const mono = new Float32Array(sourceLength)
+  for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+    const channelData = decoded.getChannelData(channel)
+    for (let index = 0; index < sourceLength; index++) mono[index] += channelData[index] / decoded.numberOfChannels
+  }
+  const output = new Float32Array(targetLength)
+  const ratio = sourceRate / 16000
+  for (let index = 0; index < targetLength; index++) {
+    const position = index * ratio
+    const left = Math.min(sourceLength - 1, Math.floor(position))
+    const right = Math.min(sourceLength - 1, left + 1)
+    const amount = position - left
+    output[index] = mono[left] * (1 - amount) + mono[right] * amount
+  }
+  return output
 }
 
 export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
@@ -85,6 +74,7 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
   const [error, setError] = useState("")
   const workerRef = useRef<Worker | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
   const videoUrlRef = useRef("")
   const renderUrlRef = useRef("")
 
@@ -92,6 +82,7 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
     return () => {
       workerRef.current?.terminate()
       abortRef.current?.abort()
+      if (audioContextRef.current && audioContextRef.current.state !== "closed") void audioContextRef.current.close()
       if (videoUrlRef.current) URL.revokeObjectURL(videoUrlRef.current)
       if (renderUrlRef.current) URL.revokeObjectURL(renderUrlRef.current)
     }
@@ -110,6 +101,7 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
         setPhase("consent")
         setProgress(null)
         setStatus(message.cached ? "โมเดล Whisper อยู่ในแคชของเบราว์เซอร์แล้ว" : "ตรวจสอบโมเดลเสร็จแล้ว พร้อมขออนุญาตดาวน์โหลด")
+        if (message.cached) void beginTranscription()
       } else if (message.type === "model-progress") {
         if (message.status === "progress_total" && typeof message.progress === "number") {
           setProgress(Math.max(0, Math.min(1, message.progress / 100)))
@@ -130,6 +122,8 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
       }
     }
     worker.onerror = event => {
+      worker.terminate()
+      if (workerRef.current === worker) workerRef.current = null
       setError(event.message || "เกิดข้อผิดพลาดใน AI Worker")
       setPhase("error")
       setStatus("AI Worker หยุดทำงาน")
@@ -162,11 +156,28 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
     setStatus("เลือกวิดีโอและเสียงพากย์เพื่อเริ่มต้น")
   }
 
+  async function activateAudioContext(): Promise<AudioContext> {
+    const Ctor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!Ctor) throw new Error("เบราว์เซอร์นี้ไม่รองรับ Web Audio API")
+    if (!audioContextRef.current || audioContextRef.current.state === "closed") {
+      audioContextRef.current = new Ctor({ sampleRate: 48000 })
+    }
+    await audioContextRef.current.resume()
+    return audioContextRef.current
+  }
+
   async function start() {
     setError("")
     setAlignmentWarning("")
     if (!video || !narration) {
       setError("กรุณาเลือกทั้งไฟล์วิดีโอและไฟล์เสียงพากย์ก่อน")
+      return
+    }
+
+    try {
+      await activateAudioContext()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "เปิด AudioContext ไม่สำเร็จ")
       return
     }
 
@@ -179,7 +190,8 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
     }
 
     if (!prepared.cached) {
-      setError("กรุณากดอนุญาตดาวน์โหลดโมเดลก่อนเริ่มถอดเสียง")
+      setPhase("consent")
+      setError("")
       return
     }
     await beginTranscription()
@@ -203,7 +215,8 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
       setPhase("loading")
       setProgress(null)
       setStatus("กำลังอ่านและแปลงเสียงเป็น 16 kHz mono...")
-      const audio = await decodeAudioTo16k(narration)
+      const context = await activateAudioContext()
+      const audio = await decodeAudioTo16k(narration, context)
       if (!audio.length) throw new Error("ไฟล์เสียงไม่มีข้อมูลสำหรับถอดเสียง")
       setPhase("transcribing")
       setStatus("กำลังเตรียมโมเดลและถอดเสียงภาษาไทย...")
@@ -227,6 +240,8 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
     try {
       if (!words.length) throw new Error("AI ไม่พบคำพูดที่มี Timestamp ในไฟล์เสียงนี้")
       setStatus("กำลังจัดกลุ่มคำตาม Timestamp และความกว้างข้อความ...")
+      await document.fonts.load("800 72px Kanit").catch(() => undefined)
+      await document.fonts.ready
       const measureText = makeMeasureText()
       let nextCaptions: Caption[]
       if (script.trim()) {
@@ -244,7 +259,7 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
         }
         nextCaptions = aligned.captions
       } else {
-        nextCaptions = groupTimedWords(words, measureText, { maxWidth: 864, maxDuration: 2.4, maxGraphemes: 30 })
+        nextCaptions = groupTimedWords(words, measureText, { maxWidth: 864, maxDuration: 2.4, maxGraphemes: 24 })
       }
       if (!nextCaptions.length) throw new Error("ไม่สามารถสร้างคำบรรยายจาก Timestamp ที่ได้รับได้")
       setCaptions(nextCaptions)
@@ -264,9 +279,12 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
       setPhase("rendering")
       setProgress(0)
       setStatus("กำลังเตรียมฟอนต์และรวมวิดีโอกับเสียงพากย์...")
+      const audioContext = audioContextRef.current
+      if (!audioContext || audioContext.state === "closed") throw new Error("AudioContext ปิดก่อนเริ่ม Render กรุณากดเริ่มตัดต่ออีกครั้ง")
       const result = await renderVideoWithSubtitles({
         video,
         narration,
+        audioContext,
         captions: nextCaptions,
         fps,
         signal: controller.signal,
@@ -315,6 +333,8 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
     workerRef.current?.postMessage({ type: "cancel" })
     workerRef.current?.terminate()
     workerRef.current = null
+    if (audioContextRef.current && audioContextRef.current.state !== "closed") void audioContextRef.current.close()
+    audioContextRef.current = null
     setPrepared(null)
     setPhase("idle")
     setProgress(null)
@@ -361,18 +381,18 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
               <label className="auto-upload-field">
                 <span className="auto-field-title">1. เลือกคลิปวิดีโอ</span>
                 <span className="auto-drop-zone"><b>{video ? "เลือกวิดีโอแล้ว" : "คลิกเพื่อเลือกวิดีโอ"}</b><small>{video ? `${video.name} · ${(video.size / 1024 / 1024).toFixed(1)} MB` : "MP4, WebM หรือ MOV"}</small></span>
-                <input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={event => setVideoFile(event.target.files?.[0] ?? null)} />
+                <input type="file" accept="video/mp4,video/webm,video/quicktime" disabled={busy} onChange={event => setVideoFile(event.target.files?.[0] ?? null)} />
               </label>
               <label className="auto-upload-field">
                 <span className="auto-field-title">2. เลือกเสียงพากย์</span>
                 <span className="auto-drop-zone"><b>{narration ? "เลือกเสียงพากย์แล้ว" : "คลิกเพื่อเลือกเสียงพากย์"}</b><small>{narration ? `${narration.name} · ${(narration.size / 1024 / 1024).toFixed(1)} MB` : "MP3, WAV, M4A หรือ WebM"}</small></span>
-                <input type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/webm" onChange={event => { setNarration(event.target.files?.[0] ?? null); resetResult() }} />
+                <input type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/webm" disabled={busy} onChange={event => { setNarration(event.target.files?.[0] ?? null); resetResult() }} />
               </label>
             </div>
 
             <label className="auto-script-field">
               <span className="auto-field-title">3. บทพูดต้นฉบับ <small>ไม่บังคับ</small></span>
-              <textarea rows={4} value={script} onChange={event => setScript(event.target.value)} placeholder="ใส่บทพูดต้นฉบับเพื่อให้ระบบใช้ข้อความของคุณและจับคู่เวลากับเสียงจริง หรือเว้นว่างเพื่อใช้ข้อความที่ AI ถอดเสียง..." />
+              <textarea rows={4} disabled={busy} value={script} onChange={event => setScript(event.target.value)} placeholder="ใส่บทพูดต้นฉบับเพื่อให้ระบบใช้ข้อความของคุณและจับคู่เวลากับเสียงจริง หรือเว้นว่างเพื่อใช้ข้อความที่ AI ถอดเสียง..." />
             </label>
 
             <div className="auto-options-row">

@@ -20,7 +20,7 @@ const PROTECTED_PHRASES = [
   "tiktokshop",
   "roblox",
   "cyborg",
-  "t10+7",
+  "t107",
   "199บาท",
 ]
 
@@ -75,11 +75,10 @@ export function wrapThaiText(
   let line = ""
 
   const appendOversize = (part: string) => {
-    const graphemes = graphemeSegments(part)
-    for (const grapheme of graphemes) {
+    for (const grapheme of graphemeSegments(part)) {
       if (line && measureText(line + grapheme) > limit) {
-        lines.push(line.trimEnd())
-        line = grapheme.trimStart()
+        lines.push(line)
+        line = grapheme
       } else {
         line += grapheme
       }
@@ -87,23 +86,27 @@ export function wrapThaiText(
   }
 
   for (const part of parts) {
-    const candidate = line + part
-    if (!line || measureText(candidate.trimEnd()) <= limit) {
-      line = candidate
+    if (!line) {
+      if (measureText(part) <= limit) line = part
+      else appendOversize(part)
       continue
     }
-
-    lines.push(line.trimEnd())
-    line = part.trimStart()
-    if (measureText(line) > limit) {
-      line = ""
-      appendOversize(part.trimStart())
+    if (measureText(line + part) <= limit) {
+      line += part
+      continue
     }
-    if (lines.length >= maxLines) break
+    lines.push(line)
+    line = ""
+    if (measureText(part) <= limit) line = part
+    else appendOversize(part)
   }
 
-  if (line && lines.length < maxLines) lines.push(line.trimEnd())
-  return lines.filter(Boolean)
+  if (line) lines.push(line)
+  if (lines.length > maxLines) {
+    // Keep every source character. The renderer constrains the final line to maxWidth.
+    return [...lines.slice(0, maxLines - 1), lines.slice(maxLines - 1).join("")]
+  }
+  return lines
 }
 
 export function groupTimedWords(
@@ -113,7 +116,7 @@ export function groupTimedWords(
 ): Caption[] {
   const words = mergeProtectedPhrases(sourceWords
     .filter(word => word.text.trim() && Number.isFinite(word.start) && Number.isFinite(word.end) && word.end > word.start)
-    .map(word => ({ ...word, text: word.text.replace(/\s+/g, " ").trim() }))
+    .map(word => ({ ...word, text: word.text.replace(/\s+/g, " ") }))
     .sort((a, b) => a.start - b.start))
 
   const maxWidth = options.maxWidth ?? 864

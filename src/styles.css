@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;600;700;800&display=swap');
 :root {
   font-family: Kanit, "Noto Sans Thai", "Prompt", system-ui, sans-serif;
   color: #f6f7ff;
@@ -235,7 +236,6 @@ textarea:focus, input:focus, select:focus { border-color: var(--purple); }
   .mobile-nav .rail-button { font-size: 9px; }
 }
 
-@import url('https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;600;700;800&display=swap');
 /* PAI AUTO EDITOR */
 .auto-editor { min-height: 100vh; color: #f6f7ff; background: radial-gradient(circle at 80% 0%, rgba(126,82,255,.17), transparent 30%), #090a10; }
 .auto-header { height: 72px; padding: 0 clamp(16px, 4vw, 48px); display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #25283a; background: rgba(11,12,20,.9); }
