@@ -14,7 +14,7 @@ export interface TranscriptionResultLike {
   text: string
   words: Array<Record<string, unknown>>
   segments: Array<Record<string, unknown>>
-  timingMode: "word" | "segment"
+  timingMode: "word" | "segment" | "unavailable"
   timingWarnings?: number
   droppedWords?: number
   fallbackReason?: string | null
@@ -91,6 +91,14 @@ export function createTranscriptionSuccessMessage(
     timingWarnings: result.timingWarnings,
     droppedWords: result.droppedWords,
     ...metadata,
+  }
+
+  if (result.timingMode === "unavailable") {
+    return createPartialTranscriptMessage(
+      result.text,
+      metadata,
+      result.fallbackReason ?? "AI ถอดข้อความได้ แต่ไม่พบ Timestamp ที่เชื่อถือได้",
+    )
   }
 
   if (result.timingMode === "segment") {

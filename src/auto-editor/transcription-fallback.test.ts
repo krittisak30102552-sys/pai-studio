@@ -102,6 +102,22 @@ describe("transcript-only terminal result", () => {
 })
 
 describe("single terminal success event", () => {
+  it("emits a transcript-only terminal event when timing evidence is unavailable", () => {
+    const result = createTranscriptionSuccessMessage({
+      text: "ข้อความจาก ASR",
+      words: [],
+      segments: [],
+      timingMode: "unavailable",
+      fallbackReason: "No reliable timestamp evidence",
+    }, metadata)
+    expect(result.type).toBe("partial-transcript")
+    expect(result.text).toBe("ข้อความจาก ASR")
+    expect(result.timingMode).toBe("unavailable")
+    expect(result).not.toHaveProperty("error")
+    expect(result).not.toHaveProperty("words")
+    expect(result).not.toHaveProperty("segments")
+  })
+
   it("emits a single Segment success shape without converting segments into words", () => {
     const result = createTranscriptionSuccessMessage({
       text: "ประโยคภาษาไทย",

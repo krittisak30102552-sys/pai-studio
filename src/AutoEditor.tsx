@@ -96,7 +96,7 @@ interface TranscriptionData {
   text: string
   words: TimedWord[]
   segments: TimedWord[]
-  timingMode: "word" | "segment" | "unavailable" | "unavailable"
+  timingMode: "word" | "segment" | "unavailable"
   timingWarnings?: number
   droppedWords?: number
   processingSeconds?: number
