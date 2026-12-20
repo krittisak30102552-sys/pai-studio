@@ -16,6 +16,7 @@ import { drawSubtitle, ensureSubtitleFont, getSubtitleAnimationState, getSubtitl
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
 import AutoEditor, { type AutoEditorProject } from './AutoEditor'
 import type { TimedWord } from './auto-editor/subtitles'
+import type { AutoEditorMode, CaptionSettings, ScriptAlignmentResult } from './auto-editor/script-sync/types'
 
 const defaultSettings: ProjectSettings = {
   width: 1080, height: 1920, fps: 60, fit: 'crop',
@@ -47,6 +48,10 @@ export default function App() {
   const [transcript, setTranscript] = useState('')
   const [timedWords, setTimedWords] = useState<TimedWord[]>([])
   const [timedSegments, setTimedSegments] = useState<TimedWord[]>([])
+  const [autoEditorMode, setAutoEditorMode] = useState<AutoEditorMode | null>(null)
+  const [scriptAlignment, setScriptAlignment] = useState<ScriptAlignmentResult | null>(null)
+  const [autoCaptionSettings, setAutoCaptionSettings] = useState<CaptionSettings | null>(null)
+  const [autoResolution, setAutoResolution] = useState<720 | 1080 | null>(null)
   const [overlays, setOverlays] = useState<ImageOverlay[]>([])
   const [media, setMedia] = useState<Record<MediaKind, File | null>>({ video: null, narration: null, music: null })
   const [missingMediaNames, setMissingMediaNames] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
@@ -152,7 +157,7 @@ export default function App() {
         .catch(() => setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ'))
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [projectId, settings, subtitles, overlays, script, transcript, timedWords, timedSegments, projectName, media, screen])
+  }, [projectId, settings, subtitles, overlays, script, transcript, timedWords, timedSegments, autoEditorMode, scriptAlignment, autoCaptionSettings, autoResolution, projectName, media, screen])
 
   const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime < caption.end)
   const activeSubtitleStyle = activeSubtitle?.style ?? settings.subtitleStyle
@@ -221,6 +226,10 @@ export default function App() {
       transcript,
       timedWords,
       timedSegments,
+      autoEditorMode,
+      scriptAlignment,
+      autoCaptionSettings,
+      autoResolution,
       videoBlob: media.video ?? undefined,
       narrationBlob: media.narration ?? undefined,
       musicBlob: media.music ?? undefined,
@@ -279,6 +288,10 @@ export default function App() {
     setTranscript('')
     setTimedWords([])
     setTimedSegments([])
+    setAutoEditorMode(null)
+    setScriptAlignment(null)
+    setAutoCaptionSettings(null)
+    setAutoResolution(null)
     setOverlays([])
     setMedia({ video: null, narration: null, music: null })
     setMissingMediaNames({ video: '', narration: '', music: '' })
@@ -312,6 +325,10 @@ export default function App() {
     setTranscript(project.transcript ?? project.script ?? '')
     setTimedWords(Array.isArray(project.timedWords) ? project.timedWords : [])
     setTimedSegments(Array.isArray(project.timedSegments) ? project.timedSegments : [])
+    setAutoEditorMode(project.autoEditorMode ?? null)
+    setScriptAlignment(project.scriptAlignment ?? null)
+    setAutoCaptionSettings(project.autoCaptionSettings ?? null)
+    setAutoResolution(project.autoResolution ?? null)
     setOverlays((project.overlays ?? []).map(overlay => ({
       ...overlay,
       url: overlay.file ? URL.createObjectURL(overlay.file) : '',
@@ -948,6 +965,10 @@ export default function App() {
     setTranscript(project.transcript)
     setTimedWords(project.words.map(word => ({ ...word })))
     setTimedSegments((project.segments ?? []).map(segment => ({ ...segment })))
+    setAutoEditorMode(project.mode ?? "auto-transcribe")
+    setScriptAlignment(project.alignment ?? null)
+    setAutoCaptionSettings(project.captionSettings ?? null)
+    setAutoResolution(project.resolution ?? null)
     setOverlays([])
     setMedia({ video: project.video, narration: project.narration, music: null })
     setMediaUrls({ video: URL.createObjectURL(project.video), narration: URL.createObjectURL(project.narration), music: '' })

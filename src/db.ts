@@ -1,4 +1,5 @@
 import type { ImageOverlay, ProjectSettings, Subtitle } from './types'
+import type { AutoEditorMode, CaptionSettings, ScriptAlignmentResult } from './auto-editor/script-sync/types'
 
 export interface SavedProject {
   id: string
@@ -11,6 +12,10 @@ export interface SavedProject {
   transcript?: string
   timedWords?: Array<{ text: string; start: number; end: number; estimated?: boolean }>
   timedSegments?: Array<{ text: string; start: number; end: number; estimated?: boolean }>
+  autoEditorMode?: AutoEditorMode
+  scriptAlignment?: ScriptAlignmentResult
+  autoCaptionSettings?: CaptionSettings
+  autoResolution?: 720 | 1080
   videoBlob?: Blob
   narrationBlob?: Blob
   musicBlob?: Blob
