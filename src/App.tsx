@@ -13,7 +13,14 @@ import {
 } from './subtitles'
 import { analyzePcmSamples, alignSegmentsToSpeech, analyzeVideoAudioTrack } from './audio-analysis'
 import { drawSubtitle, ensureSubtitleFont, getSubtitleAnimationState, getSubtitleFont, wrapSubtitleText } from './subtitle-renderer'
-import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
+import {
+  deleteProject,
+  deserializeAutoEditorMetadata,
+  listProjects,
+  saveProject,
+  serializeAutoEditorMetadata,
+  type SavedProject,
+} from './db'
 import AutoEditor, { type AutoEditorProject } from './AutoEditor'
 import type { TimedWord } from './auto-editor/subtitles'
 import type { AutoEditorMode, CaptionSettings, ScriptAlignmentResult } from './auto-editor/script-sync/types'
@@ -141,10 +148,12 @@ export default function App() {
         transcript,
         timedWords,
         timedSegments,
-        autoEditorMode,
-        scriptAlignment,
-        autoCaptionSettings,
-        autoResolution,
+        ...serializeAutoEditorMetadata({
+          autoEditorMode,
+          scriptAlignment,
+          autoCaptionSettings,
+          autoResolution,
+        }),
         videoBlob: media.video ?? undefined,
         narrationBlob: media.narration ?? undefined,
         musicBlob: media.music ?? undefined,
@@ -230,10 +239,12 @@ export default function App() {
       transcript,
       timedWords,
       timedSegments,
-      autoEditorMode,
-      scriptAlignment,
-      autoCaptionSettings,
-      autoResolution,
+      ...serializeAutoEditorMetadata({
+        autoEditorMode,
+        scriptAlignment,
+        autoCaptionSettings,
+        autoResolution,
+      }),
       videoBlob: media.video ?? undefined,
       narrationBlob: media.narration ?? undefined,
       musicBlob: media.music ?? undefined,
@@ -329,10 +340,11 @@ export default function App() {
     setTranscript(project.transcript ?? project.script ?? '')
     setTimedWords(Array.isArray(project.timedWords) ? project.timedWords : [])
     setTimedSegments(Array.isArray(project.timedSegments) ? project.timedSegments : [])
-    setAutoEditorMode(project.autoEditorMode ?? null)
-    setScriptAlignment(project.scriptAlignment ?? null)
-    setAutoCaptionSettings(project.autoCaptionSettings ?? null)
-    setAutoResolution(project.autoResolution ?? null)
+    const autoEditorMetadata = deserializeAutoEditorMetadata(project)
+    setAutoEditorMode(autoEditorMetadata.autoEditorMode)
+    setScriptAlignment(autoEditorMetadata.scriptAlignment)
+    setAutoCaptionSettings(autoEditorMetadata.autoCaptionSettings)
+    setAutoResolution(autoEditorMetadata.autoResolution)
     setOverlays((project.overlays ?? []).map(overlay => ({
       ...overlay,
       url: overlay.file ? URL.createObjectURL(overlay.file) : '',
