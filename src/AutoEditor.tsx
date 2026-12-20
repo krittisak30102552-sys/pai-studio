@@ -184,6 +184,7 @@ export default function AutoEditor({ onOpenProEditor }: AutoEditorProps) {
   async function start() {
     setError("")
     setAlignmentWarning("")
+    setTimingNote("")
     if (!video || !narration) {
       setError("กรุณาเลือกทั้งไฟล์วิดีโอและไฟล์เสียงพากย์ก่อน")
       return
