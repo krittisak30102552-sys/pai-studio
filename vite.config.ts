@@ -24,7 +24,7 @@ const buildSha = /^[a-f0-9]{7,64}$/i.test(rawBuildSha)
   ? rawBuildSha.toLowerCase()
   : 'local'
 
-const appVersion = '1.3.1'
+const appVersion = '1.4.0'
 
 export default defineConfig({
   plugins: [react()],

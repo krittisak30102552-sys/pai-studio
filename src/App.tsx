@@ -46,6 +46,7 @@ export default function App() {
   const [script, setScript] = useState('')
   const [transcript, setTranscript] = useState('')
   const [timedWords, setTimedWords] = useState<TimedWord[]>([])
+  const [timedSegments, setTimedSegments] = useState<TimedWord[]>([])
   const [overlays, setOverlays] = useState<ImageOverlay[]>([])
   const [media, setMedia] = useState<Record<MediaKind, File | null>>({ video: null, narration: null, music: null })
   const [missingMediaNames, setMissingMediaNames] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
@@ -134,6 +135,7 @@ export default function App() {
         script,
         transcript,
         timedWords,
+        timedSegments,
         videoBlob: media.video ?? undefined,
         narrationBlob: media.narration ?? undefined,
         musicBlob: media.music ?? undefined,
@@ -150,7 +152,7 @@ export default function App() {
         .catch(() => setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ'))
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [projectId, settings, subtitles, overlays, script, transcript, timedWords, projectName, media, screen])
+  }, [projectId, settings, subtitles, overlays, script, transcript, timedWords, timedSegments, projectName, media, screen])
 
   const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime < caption.end)
   const activeSubtitleStyle = activeSubtitle?.style ?? settings.subtitleStyle
@@ -218,6 +220,7 @@ export default function App() {
       script,
       transcript,
       timedWords,
+      timedSegments,
       videoBlob: media.video ?? undefined,
       narrationBlob: media.narration ?? undefined,
       musicBlob: media.music ?? undefined,
@@ -275,6 +278,7 @@ export default function App() {
     setScript('')
     setTranscript('')
     setTimedWords([])
+    setTimedSegments([])
     setOverlays([])
     setMedia({ video: null, narration: null, music: null })
     setMissingMediaNames({ video: '', narration: '', music: '' })
@@ -307,6 +311,7 @@ export default function App() {
     setScript(project.script ?? '')
     setTranscript(project.transcript ?? project.script ?? '')
     setTimedWords(Array.isArray(project.timedWords) ? project.timedWords : [])
+    setTimedSegments(Array.isArray(project.timedSegments) ? project.timedSegments : [])
     setOverlays((project.overlays ?? []).map(overlay => ({
       ...overlay,
       url: overlay.file ? URL.createObjectURL(overlay.file) : '',
@@ -916,11 +921,19 @@ export default function App() {
         start: caption.start,
         end: caption.end,
         estimated: caption.estimated ?? timingMode === "estimated",
-        timingSource: timingMode === "segment"
-          ? "asr-segment"
-          : timingMode === "estimated"
-            ? "asr-estimated"
-            : "asr-word",
+        timingSource: caption.timingSource ?? (
+          timingMode === "segment"
+            ? "asr-segment"
+            : timingMode === "estimated"
+              ? "asr-estimated"
+              : "asr-word"
+        ),
+        sourceStart: caption.start,
+        sourceEnd: caption.end,
+        needsReview: caption.needsReview ?? false,
+        manuallyEdited: caption.manuallyEdited ?? false,
+        scriptTokenIds: caption.scriptTokenIds,
+        asrTokenIds: caption.asrTokenIds,
         source: project.captionSource,
       }
     })
@@ -934,6 +947,7 @@ export default function App() {
     setScript(project.originalScript ?? project.transcript)
     setTranscript(project.transcript)
     setTimedWords(project.words.map(word => ({ ...word })))
+    setTimedSegments((project.segments ?? []).map(segment => ({ ...segment })))
     setOverlays([])
     setMedia({ video: project.video, narration: project.narration, music: null })
     setMediaUrls({ video: URL.createObjectURL(project.video), narration: URL.createObjectURL(project.narration), music: '' })

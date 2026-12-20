@@ -6,6 +6,7 @@ export interface RenderOptions {
   audioContext: AudioContext
   captions: Caption[]
   fps: 30 | 60
+  resolution?: 720 | 1080
   signal: AbortSignal
   onStatus: (message: string) => void
   onProgress: (progress: number) => void
@@ -116,8 +117,8 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
   const mimeType = chooseMimeType()
   if (!mimeType) throw new Error("เบราว์เซอร์นี้ไม่มี MP4 หรือ WebM encoder ที่รองรับ MediaRecorder")
 
-  const width = 1080
-  const height = 1920
+  const width = options.resolution === 720 ? 720 : 1080
+  const height = width * 16 / 9
   const canvas = document.createElement("canvas")
   canvas.width = width
   canvas.height = height

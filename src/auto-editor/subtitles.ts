@@ -12,6 +12,11 @@ export interface Caption {
   end: number
   estimated?: boolean
   timingMode?: "word" | "segment" | "estimated"
+  timingSource?: "asr-word" | "asr-segment" | "anchor-interpolated" | "segment-estimated" | "manual" | "unresolved"
+  needsReview?: boolean
+  manuallyEdited?: boolean
+  scriptTokenIds?: string[]
+  asrTokenIds?: string[]
 }
 
 export interface TextMeasure {

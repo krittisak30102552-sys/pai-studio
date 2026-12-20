@@ -10,6 +10,7 @@ export interface SavedProject {
   script: string
   transcript?: string
   timedWords?: Array<{ text: string; start: number; end: number; estimated?: boolean }>
+  timedSegments?: Array<{ text: string; start: number; end: number; estimated?: boolean }>
   videoBlob?: Blob
   narrationBlob?: Blob
   musicBlob?: Blob
