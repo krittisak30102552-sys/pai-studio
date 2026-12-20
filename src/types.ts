@@ -10,6 +10,7 @@ export interface Subtitle {
   sourceStart?: number
   sourceEnd?: number
   timingSource?: 'audio-assisted' | 'text-estimate' | 'srt' | 'manual'
+  source?: 'ai' | 'manual'
   style?: ProjectSettings['subtitleStyle']
 }
 

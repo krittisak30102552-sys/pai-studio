@@ -14,6 +14,8 @@ import {
 import { analyzePcmSamples, alignSegmentsToSpeech, analyzeVideoAudioTrack } from './audio-analysis'
 import { drawSubtitle, ensureSubtitleFont, getSubtitleAnimationState, getSubtitleFont, wrapSubtitleText } from './subtitle-renderer'
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
+import AutoEditor, { type AutoEditorProject } from './AutoEditor'
+import type { TimedWord } from './auto-editor/subtitles'
 
 const defaultSettings: ProjectSettings = {
   width: 1080, height: 1920, fps: 60, fit: 'crop',
@@ -35,13 +37,15 @@ const defaultSettings: ProjectSettings = {
 type MediaKind = 'video' | 'narration' | 'music'
 
 export default function App() {
-  const [screen, setScreen] = useState<'home' | 'editor'>('home')
+  const [screen, setScreen] = useState<'home' | 'editor' | 'auto'>('home')
   const [projectId, setProjectId] = useState<string>(uid())
   const [projectName, setProjectName] = useState('โปรเจกต์ใหม่')
   const [projects, setProjects] = useState<SavedProject[]>([])
   const [settings, setSettings] = useState<ProjectSettings>(defaultSettings)
   const [subtitles, setSubtitles] = useState<Subtitle[]>([])
   const [script, setScript] = useState('')
+  const [transcript, setTranscript] = useState('')
+  const [timedWords, setTimedWords] = useState<TimedWord[]>([])
   const [overlays, setOverlays] = useState<ImageOverlay[]>([])
   const [media, setMedia] = useState<Record<MediaKind, File | null>>({ video: null, narration: null, music: null })
   const [missingMediaNames, setMissingMediaNames] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
@@ -116,6 +120,8 @@ export default function App() {
         subtitles,
         overlays: overlays.map(overlay => ({ ...overlay, url: '' })),
         script,
+        transcript,
+        timedWords,
         videoBlob: media.video ?? undefined,
         narrationBlob: media.narration ?? undefined,
         musicBlob: media.music ?? undefined,
@@ -132,9 +138,9 @@ export default function App() {
         .catch(() => setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ'))
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [projectId, settings, subtitles, overlays, script, projectName, media, screen])
+  }, [projectId, settings, subtitles, overlays, script, transcript, timedWords, projectName, media, screen])
 
-  const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime <= caption.end)
+  const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime < caption.end)
   const activeSubtitleStyle = activeSubtitle?.style ?? settings.subtitleStyle
   const previewAnimation = activeSubtitle
     ? getSubtitleAnimationState(settings.captionAnimation, currentTime - activeSubtitle.start)
@@ -198,6 +204,8 @@ export default function App() {
       subtitles,
       overlays: overlays.map(overlay => ({ ...overlay, url: '' })),
       script,
+      transcript,
+      timedWords,
       videoBlob: media.video ?? undefined,
       narrationBlob: media.narration ?? undefined,
       musicBlob: media.music ?? undefined,
@@ -253,6 +261,8 @@ export default function App() {
     setSettings(defaultSettings)
     setSubtitles([])
     setScript('')
+    setTranscript('')
+    setTimedWords([])
     setOverlays([])
     setMedia({ video: null, narration: null, music: null })
     setMissingMediaNames({ video: '', narration: '', music: '' })
@@ -283,6 +293,8 @@ export default function App() {
     setSettings(project.settings ?? defaultSettings)
     setSubtitles(Array.isArray(project.subtitles) ? project.subtitles : [])
     setScript(project.script ?? '')
+    setTranscript(project.transcript ?? project.script ?? '')
+    setTimedWords(Array.isArray(project.timedWords) ? project.timedWords : [])
     setOverlays((project.overlays ?? []).map(overlay => ({
       ...overlay,
       url: overlay.file ? URL.createObjectURL(overlay.file) : '',
@@ -529,7 +541,15 @@ export default function App() {
   }
 
   function handlePreviewTime() {
-    if (videoRef.current) syncTime(videoRef.current.currentTime)
+    const clock = narrationRef.current ?? videoRef.current
+    if (clock) syncTime(clock.currentTime)
+  }
+
+  function handleNarrationEnded() {
+    syncTime(narrationDuration || duration)
+    videoRef.current?.pause()
+    musicRef.current?.pause()
+    setPlaying(false)
   }
 
   function frame(step: number) {
@@ -704,7 +724,7 @@ export default function App() {
       void audioContext.close()
     }
 
-    const effectiveDuration = Math.max(duration, 0.1)
+    const effectiveDuration = Math.max(exportNarration ? (narrationDuration || duration) : duration, 0.1)
     exportVideo.currentTime = 0
     if (exportNarration) exportNarration.currentTime = 0
     if (exportMusic) exportMusic.currentTime = 0
@@ -760,7 +780,7 @@ export default function App() {
         ctx!.restore()
       })
 
-      const caption = subtitles.find(item => time >= item.start && time <= item.end)
+      const caption = subtitles.find(item => time >= item.start && time < item.end)
       if (caption) drawSubtitle(ctx!, canvas, caption.text, settings, time - caption.start, caption.style)
       if (settings.cta.enabled && time >= settings.cta.start && time <= settings.cta.end) {
         ctx!.save()
@@ -855,15 +875,58 @@ export default function App() {
   }
 
   function createAutoProject() {
-    createProject()
+    setError('')
+    setScreen('auto')
+  }
+
+  function openProEditorFromAuto(project?: AutoEditorProject) {
+    if (!project) {
+      createProject()
+      return
+    }
+    if (exporting) {
+      setError('กรุณารอหรือยกเลิกการส่งออกก่อนเปิดโปรเจกต์ AI')
+      return
+    }
+    Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
+    overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
+    const nextSubtitles: Subtitle[] = project.captions.map(caption => ({
+      id: caption.id, text: caption.text, start: caption.start, end: caption.end,
+      estimated: false, timingSource: 'audio-assisted', source: project.captionSource,
+    }))
+    setUndoStack([])
+    setRedoStack([])
+    setSelectedSubtitle(nextSubtitles[0]?.id ?? null)
+    setProjectId(uid())
+    setProjectName('โปรเจกต์ AI ใหม่')
+    setSettings({ ...defaultSettings, fps: project.fps, subtitleMode: 'manual' })
+    setSubtitles(nextSubtitles)
+    setScript(project.transcript)
+    setTranscript(project.transcript)
+    setTimedWords(project.words.map(word => ({ ...word })))
+    setOverlays([])
+    setMedia({ video: project.video, narration: project.narration, music: null })
+    setMediaUrls({ video: URL.createObjectURL(project.video), narration: URL.createObjectURL(project.narration), music: '' })
+    setMissingMediaNames({ video: '', narration: '', music: '' })
+    setDuration(0)
+    setNarrationDuration(0)
+    setAudioTimingStatus('โปรเจกต์นี้สร้างคำบรรยายจากเสียงพากย์ด้วย AI')
+    setCurrentTime(0)
     setActiveTab('text')
     setMobileSheetOpen(true)
+    setPlaying(false)
+    setError('')
+    setScreen('editor')
   }
 
   function createManualProject() {
     createProject()
     setActiveTab('media')
     setMobileSheetOpen(true)
+  }
+
+  if (screen === 'auto') {
+    return <AutoEditor onOpenProEditor={openProEditorFromAuto} />
   }
 
   if (screen === 'home') {
@@ -1283,11 +1346,11 @@ export default function App() {
           </div>
           <div className={`preview-stage stage-${settings.fit}`} onDrop={event => { event.preventDefault(); if (event.dataTransfer.files) void importImages(event.dataTransfer.files) }} onDragOver={event => event.preventDefault()}>
             {mediaUrls.video ? (
-              <video ref={videoRef} src={mediaUrls.video} muted={settings.muteOriginal} onTimeUpdate={handlePreviewTime} onLoadedMetadata={event => setDuration(event.currentTarget.duration)} playsInline />
+              <video ref={videoRef} src={mediaUrls.video} muted={settings.muteOriginal} onTimeUpdate={handlePreviewTime} onLoadedMetadata={event => setDuration(media.narration ? (narrationDuration || event.currentTarget.duration) : event.currentTarget.duration)} playsInline />
             ) : (
               <div className="empty-preview"><MonitorPlay /><b>ยังไม่มีวิดีโอ</b><small>ลากวิดีโอหรือเลือกรูปแบบวิดีโอจากแท็บสื่อ</small></div>
             )}
-            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} preload="metadata" onLoadedMetadata={event => setNarrationDuration(event.currentTarget.duration)} />}
+            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} preload="metadata" onTimeUpdate={handlePreviewTime} onLoadedMetadata={event => { setNarrationDuration(event.currentTarget.duration); setDuration(event.currentTarget.duration) }} onEnded={handleNarrationEnded} />}
             {mediaUrls.music && <audio ref={musicRef} src={mediaUrls.music} />}
             {settings.safeZone && <div className="safe-zone"><div /><div /></div>}
             {overlays.filter(overlay => currentTime >= overlay.start && currentTime <= overlay.end).map(overlay => (
