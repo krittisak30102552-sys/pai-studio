@@ -76,10 +76,18 @@ describe('AUTO Editor metadata serialization', () => {
     })).toEqual({})
   })
 
-  it('uses one serialization contract for autosave and manual save', () => {
-    const autosaveRecord = serializeAutoEditorMetadata(complete)
-    const manualSaveRecord = serializeAutoEditorMetadata(complete)
-    expect(autosaveRecord).toEqual(manualSaveRecord)
+  it('does not mutate the React metadata state while creating a saved snapshot', () => {
+    const source: AutoEditorMetadataState = { ...complete }
+    const savedSnapshot = serializeAutoEditorMetadata(source)
+
+    expect(source).toEqual(complete)
+    expect(savedSnapshot).not.toBe(source)
+    expect(savedSnapshot).toEqual({
+      autoEditorMode: 'script-sync',
+      scriptAlignment: alignment,
+      autoCaptionSettings: settings,
+      autoResolution: 1080,
+    })
   })
 
   it('restores an older project with missing metadata as empty React state', () => {
