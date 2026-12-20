@@ -8,6 +8,8 @@ export interface SavedProject {
   subtitles: Subtitle[]
   overlays: ImageOverlay[]
   script: string
+  transcript?: string
+  timedWords?: Array<{ text: string; start: number; end: number; estimated?: boolean }>
   videoBlob?: Blob
   narrationBlob?: Blob
   musicBlob?: Blob
