@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimateSubtitles, formatSrtTime, parseSrt, parseTranscript, splitScriptLines, validateSubtitles } from './subtitles'
+import { estimateSubtitles, formatSrtTime, parseSrt, parseTranscript, segmentScriptText, splitScriptLines, splitTextAtWordBoundary, validateSubtitles } from './subtitles'
 
 describe('ระบบซับไตเติลภาษาไทย', () => {
   it('แยกบรรทัดและเก็บคำไทยเดิมทุกคำ', () => {
@@ -39,4 +39,40 @@ describe('ระบบซับไตเติลภาษาไทย', () => {
     expect(validation.overlaps).toContain('2')
     expect(validation.invalid).toContain('2')
   })
+  it('แบ่งบทพูดยาวที่ไม่ได้ขึ้นบรรทัดใหม่โดยไม่ทำข้อความตกหล่น', () => {
+    const script = 'ใครที่เล่น Blox Fruits อยู่แล้วกำลังมองหาของแบบนี้วันนี้เรามีสินค้ามาแนะนำให้ทุกคนเป็นสินค้าที่เหมาะสำหรับคนที่ชอบสะสมสามารถเข้าไปดูรายละเอียดเพิ่มเติมได้เลยพิกัดสินค้าอยู่ในตะกร้า'
+    const segments = segmentScriptText(script, {
+      maxWidthPx: 240,
+      fontSizePx: 20,
+      measureText: value => Array.from(value).length * 20,
+    })
+
+    expect(segments.length).toBeGreaterThan(1)
+    expect(segments.map(item => item.text).join('')).toBe(script)
+    expect(segments.every(item => item.measuredWidth <= 240)).toBe(true)
+    expect(segments.some(item => item.text.includes('Blox Fruits'))).toBe(true)
+  })
+
+  it('แบ่งข้อความตามขอบเขตคำแทนการตัดครึ่งสตริง', () => {
+    const source = 'ใครที่เล่น Blox Fruits อยู่แล้วกำลังมองหาของแบบนี้'
+    const parts = splitTextAtWordBoundary(source)
+
+    expect(parts).not.toBeNull()
+    expect(parts?.[0]).toContain('ใครที่เล่น')
+    expect(parts?.[1]).toContain('กำลังมองหา')
+    expect(parts?.[0]).not.toMatch(/[เแโใไ]$/u)
+  })
+
+  it('คงวรรณยุกต์และอักขระภาษาไทยไว้ครบทุกตัว', () => {
+    const script = 'เก่งมาก ๆ นะคะ ราคา 199 บาท'
+    const segments = segmentScriptText(script, {
+      maxWidthPx: 110,
+      fontSizePx: 20,
+      measureText: value => Array.from(value).length * 10,
+    })
+
+    expect(segments.map(item => item.text).join('')).toBe(script)
+    expect(segments.every(item => item.graphemeCount > 0)).toBe(true)
+  })
+
 })

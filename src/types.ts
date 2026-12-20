@@ -7,6 +7,10 @@ export interface Subtitle {
   start: number
   end: number
   estimated?: boolean
+  sourceStart?: number
+  sourceEnd?: number
+  timingSource?: 'audio-assisted' | 'text-estimate' | 'srt' | 'manual'
+  style?: ProjectSettings['subtitleStyle']
 }
 
 export interface ImageOverlay {
@@ -42,6 +46,10 @@ export interface ProjectSettings {
   longVideoPolicy: 'trim' | 'keep'
   safeZone: boolean
   subtitleMode: SubtitleMode
+  subtitleLength?: 'short' | 'medium' | 'long'
+  autoSplitSubtitles?: boolean
+  preserveEnglishTerms?: boolean
+  preserveNumbersAndUnits?: boolean
   subtitleStyle: {
     fontFamily: string
     fontSize: number

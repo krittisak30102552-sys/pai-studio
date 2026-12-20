@@ -9,8 +9,10 @@ import {
 import type { FitMode, ImageOverlay, ProjectSettings, Subtitle } from './types'
 import {
   estimateSubtitles, formatSrtTime, formatTime, parseSrt, parseTranscript,
-  splitScriptLines, uid, validateSubtitles
+  segmentScriptText, splitTextAtWordBoundary, uid, validateSubtitles
 } from './subtitles'
+import { analyzePcmSamples, alignSegmentsToSpeech, analyzeVideoAudioTrack } from './audio-analysis'
+import { drawSubtitle, ensureSubtitleFont, getSubtitleAnimationState, getSubtitleFont, wrapSubtitleText } from './subtitle-renderer'
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
 
 const defaultSettings: ProjectSettings = {
@@ -18,11 +20,12 @@ const defaultSettings: ProjectSettings = {
   videoScale: 1, videoX: 0, videoY: 0, muteOriginal: true,
   originalVolume: 0.6, narrationVolume: 1, musicVolume: 0.25,
   lengthPolicy: 'freeze', longVideoPolicy: 'trim', safeZone: false,
-  subtitleMode: 'script',
+  subtitleMode: 'script', subtitleLength: 'medium',
+  autoSplitSubtitles: true, preserveEnglishTerms: true, preserveNumbersAndUnits: true,
   subtitleStyle: {
-    fontFamily: 'Kanit', fontSize: 58, fontWeight: 800, color: '#ffffff',
-    outlineColor: '#111111', outline: 8, shadow: 7, background: false,
-    backgroundOpacity: 0.7, x: 50, y: 82, alignment: 'center',
+    fontFamily: 'Kanit', fontSize: 72, fontWeight: 800, color: '#ffffff',
+    outlineColor: '#000000', outline: 6, shadow: 4, background: false,
+    backgroundOpacity: 0.7, x: 50, y: 72, alignment: 'center',
     lineSpacing: 1.12, opacity: 1,
   },
   cta: { enabled: false, text: 'พิกัดสินค้าอยู่ในตะกร้า', x: 50, y: 14, color: '#fff20a', start: 0, end: 5 },
@@ -41,8 +44,11 @@ export default function App() {
   const [script, setScript] = useState('')
   const [overlays, setOverlays] = useState<ImageOverlay[]>([])
   const [media, setMedia] = useState<Record<MediaKind, File | null>>({ video: null, narration: null, music: null })
+  const [missingMediaNames, setMissingMediaNames] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
   const [mediaUrls, setMediaUrls] = useState<Record<MediaKind, string>>({ video: '', narration: '', music: '' })
   const [duration, setDuration] = useState(0)
+  const [narrationDuration, setNarrationDuration] = useState(0)
+  const [audioTimingStatus, setAudioTimingStatus] = useState('พร้อมประมาณจังหวะจากเสียงพากย์')
   const [currentTime, setCurrentTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [activeTab, setActiveTab] = useState<'media' | 'text' | 'style' | 'effects' | 'export'>('media')
@@ -58,6 +64,8 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const narrationRef = useRef<HTMLAudioElement>(null)
   const musicRef = useRef<HTMLAudioElement>(null)
+  const exportRecorderRef = useRef<MediaRecorder | null>(null)
+  const exportCancelRequestedRef = useRef(false)
 
   useEffect(() => {
     listProjects().then(setProjects).catch(() => setProjects([]))
@@ -94,18 +102,51 @@ export default function App() {
   }, [settings.muteOriginal, settings.originalVolume])
 
   useEffect(() => {
-    if (screen !== 'editor' || !media.video && !media.narration && !script) return
+    void ensureSubtitleFont(settings.subtitleStyle)
+  }, [settings.subtitleStyle.fontFamily, settings.subtitleStyle.fontSize, settings.subtitleStyle.fontWeight])
+
+  useEffect(() => {
+    if (screen !== 'editor') return
     const timer = window.setTimeout(() => {
-      saveProject({
-        id: projectId, name: projectName, updatedAt: Date.now(), settings, subtitles, overlays, script,
-        videoBlob: media.video ?? undefined, narrationBlob: media.narration ?? undefined, musicBlob: media.music ?? undefined,
+      const saved: SavedProject = {
+        id: projectId,
+        name: projectName,
+        updatedAt: Date.now(),
+        settings,
+        subtitles,
+        overlays: overlays.map(overlay => ({ ...overlay, url: '' })),
+        script,
+        videoBlob: media.video ?? undefined,
+        narrationBlob: media.narration ?? undefined,
+        musicBlob: media.music ?? undefined,
+        videoName: media.video?.name,
+        narrationName: media.narration?.name,
+        musicName: media.music?.name,
         imageBlobs: Object.fromEntries(overlays.flatMap(overlay => overlay.file ? [[overlay.id, overlay.file]] : [])),
-      }).catch(() => undefined)
-    }, 1200)
+      }
+      saveProjectWithRelinkFallback(saved)
+        .then(result => {
+          setProjects(current => [result.project, ...current.filter(item => item.id !== result.project.id)].sort((a, b) => b.updatedAt - a.updatedAt))
+          if (!result.mediaStored) setError('พื้นที่จัดเก็บไม่พอสำหรับไฟล์สื่อ ระบบบันทึกข้อมูลโปรเจกต์แล้ว แต่ต้องเลือกไฟล์ต้นฉบับใหม่เมื่อเปิดโปรเจกต์ครั้งถัดไป')
+        })
+        .catch(() => setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ'))
+    }, 700)
     return () => window.clearTimeout(timer)
-  }, [settings, subtitles, overlays, script, projectName, media, screen])
+  }, [projectId, settings, subtitles, overlays, script, projectName, media, screen])
 
   const activeSubtitle = subtitles.find(caption => currentTime >= caption.start && currentTime <= caption.end)
+  const activeSubtitleStyle = activeSubtitle?.style ?? settings.subtitleStyle
+  const previewAnimation = activeSubtitle
+    ? getSubtitleAnimationState(settings.captionAnimation, currentTime - activeSubtitle.start)
+    : { scale: 1, opacity: 1, offsetY: 0 }
+  const previewSubtitleText = useMemo(() => {
+    if (!activeSubtitle) return ''
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')
+    if (!context) return activeSubtitle.text
+    context.font = getSubtitleFont(activeSubtitleStyle, 1080)
+    return wrapSubtitleText(context, activeSubtitle.text, 1080 * 0.8).join('\n')
+  }, [activeSubtitle?.id, activeSubtitle?.text, activeSubtitleStyle])
   const validation = useMemo(() => validateSubtitles(subtitles), [subtitles])
 
   function setMediaUrl(kind: MediaKind, file: File) {
@@ -118,6 +159,8 @@ export default function App() {
       return
     }
     if (mediaUrls[kind]) URL.revokeObjectURL(mediaUrls[kind])
+    if (kind === 'narration') setNarrationDuration(0)
+    setMissingMediaNames(prev => ({ ...prev, [kind]: '' }))
     const url = URL.createObjectURL(file)
     setMedia(prev => ({ ...prev, [kind]: file }))
     setMediaUrls(prev => ({ ...prev, [kind]: url }))
@@ -128,7 +171,83 @@ export default function App() {
     setMediaUrl(kind, files[0])
   }
 
+  async function saveProjectWithRelinkFallback(project: SavedProject): Promise<{ project: SavedProject; mediaStored: boolean }> {
+    try {
+      await saveProject(project)
+      return { project, mediaStored: true }
+    } catch {
+      const metadataOnly: SavedProject = {
+        ...project,
+        videoBlob: undefined,
+        narrationBlob: undefined,
+        musicBlob: undefined,
+        overlays: project.overlays.map(overlay => ({ ...overlay, url: '', file: undefined })),
+        imageBlobs: undefined,
+      }
+      await saveProject(metadataOnly)
+      return { project: metadataOnly, mediaStored: false }
+    }
+  }
+
+  function buildProjectSnapshot(): SavedProject {
+    return {
+      id: projectId,
+      name: projectName,
+      updatedAt: Date.now(),
+      settings,
+      subtitles,
+      overlays: overlays.map(overlay => ({ ...overlay, url: '' })),
+      script,
+      videoBlob: media.video ?? undefined,
+      narrationBlob: media.narration ?? undefined,
+      musicBlob: media.music ?? undefined,
+      videoName: media.video?.name,
+      narrationName: media.narration?.name,
+      musicName: media.music?.name,
+      imageBlobs: Object.fromEntries(overlays.flatMap(overlay => overlay.file ? [[overlay.id, overlay.file]] : [])),
+    }
+  }
+
+  async function persistCurrentProject(): Promise<void> {
+    const saved = buildProjectSnapshot()
+    try {
+      const result = await saveProjectWithRelinkFallback(saved)
+      setProjects(current => [result.project, ...current.filter(item => item.id !== result.project.id)].sort((a, b) => b.updatedAt - a.updatedAt))
+      if (!result.mediaStored) setError('พื้นที่จัดเก็บไม่พอสำหรับไฟล์สื่อ ระบบบันทึกข้อมูลโปรเจกต์แล้ว แต่ต้องเลือกไฟล์ต้นฉบับใหม่เมื่อเปิดโปรเจกต์ครั้งถัดไป')
+    } catch {
+      setError('บันทึกโปรเจกต์ไม่สำเร็จ พื้นที่จัดเก็บของเบราว์เซอร์อาจไม่เพียงพอ')
+    }
+  }
+
+  function goHome(): void {
+    if (exporting) {
+      const keepWaiting = window.confirm('กำลังส่งออกวิดีโออยู่ กด “ตกลง” เพื่ออยู่หน้า Editor และรอจนเสร็จ หรือกด “ยกเลิก” เพื่อยกเลิกการส่งออกและกลับหน้า HOME')
+      if (keepWaiting) return
+      exportCancelRequestedRef.current = true
+      if (exportRecorderRef.current && exportRecorderRef.current.state !== 'inactive') {
+        exportRecorderRef.current.stop()
+      } else {
+        setExporting(false)
+      }
+    }
+    videoRef.current?.pause()
+    narrationRef.current?.pause()
+    musicRef.current?.pause()
+    setPlaying(false)
+    void persistCurrentProject()
+    setScreen('home')
+  }
+
   function createProject() {
+    if (exporting) {
+      setError('กรุณารอหรือยกเลิกการส่งออกก่อนสร้างโปรเจกต์ใหม่')
+      return
+    }
+    Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
+    overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
+    setUndoStack([])
+    setRedoStack([])
+    setSelectedSubtitle(null)
     setProjectId(uid())
     setProjectName('โปรเจกต์ใหม่')
     setSettings(defaultSettings)
@@ -136,13 +255,29 @@ export default function App() {
     setScript('')
     setOverlays([])
     setMedia({ video: null, narration: null, music: null })
+    setMissingMediaNames({ video: '', narration: '', music: '' })
     setMediaUrls({ video: '', narration: '', music: '' })
     setDuration(0)
+    setNarrationDuration(0)
+    setAudioTimingStatus('พร้อมประมาณจังหวะจากเสียงพากย์')
     setCurrentTime(0)
+    setActiveTab('media')
+    setMobileSheetOpen(false)
+    setPlaying(false)
     setScreen('editor')
   }
 
   async function restoreProject(project: SavedProject) {
+    if (exporting) {
+      setError('กรุณารอหรือยกเลิกการส่งออกก่อนเปิดโปรเจกต์อื่น')
+      return
+    }
+    Object.values(mediaUrls).forEach(url => url && URL.revokeObjectURL(url))
+    overlays.forEach(overlay => overlay.url && URL.revokeObjectURL(overlay.url))
+    setUndoStack([])
+    setRedoStack([])
+    setSelectedSubtitle(null)
+    setPlaying(false)
     setProjectId(project.id)
     setProjectName(project.name)
     setSettings(project.settings ?? defaultSettings)
@@ -153,15 +288,24 @@ export default function App() {
       url: overlay.file ? URL.createObjectURL(overlay.file) : '',
     })))
     setMedia({
-      video: project.videoBlob ? new File([project.videoBlob], 'วิดีโอที่บันทึกไว้', { type: project.videoBlob.type }) : null,
-      narration: project.narrationBlob ? new File([project.narrationBlob], 'เสียงบรรยายที่บันทึกไว้', { type: project.narrationBlob.type }) : null,
-      music: project.musicBlob ? new File([project.musicBlob], 'เพลงที่บันทึกไว้', { type: project.musicBlob.type }) : null,
+      video: project.videoBlob ? new File([project.videoBlob], project.videoName ?? 'วิดีโอที่บันทึกไว้', { type: project.videoBlob.type }) : null,
+      narration: project.narrationBlob ? new File([project.narrationBlob], project.narrationName ?? 'เสียงบรรยายที่บันทึกไว้', { type: project.narrationBlob.type }) : null,
+      music: project.musicBlob ? new File([project.musicBlob], project.musicName ?? 'เพลงที่บันทึกไว้', { type: project.musicBlob.type }) : null,
     })
     setMediaUrls({
       video: project.videoBlob ? URL.createObjectURL(project.videoBlob) : '',
       narration: project.narrationBlob ? URL.createObjectURL(project.narrationBlob) : '',
       music: project.musicBlob ? URL.createObjectURL(project.musicBlob) : '',
     })
+    setNarrationDuration(0)
+    setMissingMediaNames({
+      video: !project.videoBlob ? project.videoName ?? '' : '',
+      narration: !project.narrationBlob ? project.narrationName ?? '' : '',
+      music: !project.musicBlob ? project.musicName ?? '' : '',
+    })
+    setAudioTimingStatus('โหลดโปรเจกต์แล้ว')
+    setActiveTab('media')
+    setMobileSheetOpen(false)
     setScreen('editor')
   }
 
@@ -187,14 +331,137 @@ export default function App() {
     setSubtitles(next)
   }
 
-  function generateFromScript() {
-    const lines = splitScriptLines(script)
-    if (!lines.length) {
-      setError('กรุณาพิมพ์หรือนำเข้าสคริปต์ก่อนสร้างไทม์ไลน์')
+  async function generateFromScript() {
+    if (!script.trim()) {
+      setError('กรุณาวางบทพูดก่อนสร้างไทม์ไลน์')
       return
     }
-    const sourceDuration = media.narration ? duration : duration || 10
-    updateSubtitles(estimateSubtitles(lines, sourceDuration))
+    if (subtitles.length > 0 && !window.confirm('การสร้างคำบรรยายใหม่จะเขียนทับคำบรรยายใน Timeline ปัจจุบัน คุณยังสามารถกด Undo เพื่อย้อนกลับได้ ต้องการดำเนินการต่อหรือไม่?')) {
+      return
+    }
+
+    let videoAudioError = ''
+    const videoAudioAnalysisPromise = !media.narration && media.video && mediaUrls.video
+      ? analyzeVideoAudioTrack(mediaUrls.video, (time, total) => {
+          setAudioTimingStatus('กำลังประมาณจังหวะจากเสียงวิดีโอ ' + formatTime(time) + ' / ' + formatTime(total))
+        }).catch(error => {
+          videoAudioError = error instanceof Error ? error.message : 'อ่านแทร็กเสียงในวิดีโอไม่ได้'
+          return null
+        })
+      : null
+
+    await ensureSubtitleFont(settings.subtitleStyle)
+    const measurementCanvas = document.createElement('canvas')
+    const measurementContext = measurementCanvas.getContext('2d')
+    if (!measurementContext) {
+      setError('เบราว์เซอร์ไม่สามารถวัดขนาดข้อความได้')
+      return
+    }
+
+    measurementContext.font = getSubtitleFont(settings.subtitleStyle, 1080)
+    const lengthRatio = settings.subtitleLength === 'short'
+      ? 0.58
+      : settings.subtitleLength === 'long' ? 0.8 : 0.7
+    const measured = (value: string) => {
+      const width = measurementContext.measureText(value).width
+      return Number.isFinite(width) ? width : 0
+    }
+    const segments = settings.autoSplitSubtitles === false
+      ? [{
+          text: script.replace(/^\uFEFF/, '').trim(),
+          sourceStart: script.search(/\S|$/u),
+          sourceEnd: script.replace(/^\uFEFF/, '').trimEnd().length,
+          graphemeCount: Array.from(script.trim()).length,
+          measuredWidth: measured(script.trim()),
+        }]
+      : segmentScriptText(script, {
+          maxWidthPx: 1080 * lengthRatio,
+          fontSizePx: settings.subtitleStyle.fontSize,
+          measureText: measured,
+          preserveEnglishTerms: settings.preserveEnglishTerms !== false,
+          preserveNumbersAndUnits: settings.preserveNumbersAndUnits !== false,
+        })
+
+    if (!segments.length || !segments.some(segment => segment.text.trim())) {
+      setError('ไม่พบข้อความที่สามารถสร้างคำบรรยายได้')
+      return
+    }
+
+    let audioAnalysis: ReturnType<typeof analyzePcmSamples> | null = null
+    let analysisFailure = ''
+
+    if (media.narration) {
+      try {
+        const AudioContextConstructor = window.AudioContext
+          ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        if (!AudioContextConstructor) throw new Error('เบราว์เซอร์ไม่มี Web Audio API')
+        const audioContext = new AudioContextConstructor()
+        try {
+          const encoded = await media.narration.arrayBuffer()
+          const decoded = await audioContext.decodeAudioData(encoded.slice(0))
+          const channels = Array.from({ length: decoded.numberOfChannels }, (_, channel) =>
+            decoded.getChannelData(channel).slice()
+          )
+          audioAnalysis = analyzePcmSamples(channels, decoded.sampleRate, {
+            windowMs: 25,
+            mergeGapMs: 150,
+            minimumSpeechMs: 80,
+            edgePaddingMs: 45,
+          })
+        } finally {
+          await audioContext.close().catch(() => undefined)
+        }
+      } catch (error) {
+        analysisFailure = error instanceof Error ? error.message : 'ไม่สามารถอ่านข้อมูลเสียงพากย์ได้'
+      }
+    } else if (videoAudioAnalysisPromise) {
+      audioAnalysis = await videoAudioAnalysisPromise
+      if (!audioAnalysis) analysisFailure = videoAudioError || 'ไม่สามารถอ่านแทร็กเสียงในวิดีโอได้'
+    } else {
+      analysisFailure = 'ยังไม่ได้เลือกไฟล์เสียงหรือวิดีโอ'
+    }
+
+    const audioTimed = audioAnalysis?.speechRanges.length
+      ? alignSegmentsToSpeech(segments, audioAnalysis)
+      : []
+    let generated: Subtitle[]
+
+    if (audioTimed.length === segments.length) {
+      generated = audioTimed.map((caption, index) => ({
+        id: uid(),
+        text: caption.text,
+        start: caption.start,
+        end: caption.end,
+        estimated: true,
+        timingSource: 'audio-assisted',
+        sourceStart: segments[index].sourceStart,
+        sourceEnd: segments[index].sourceEnd,
+      }))
+      setAudioTimingStatus(
+        'ประมาณจังหวะจากเสียง: พบช่วงเสียงที่มีพลังงาน ' + audioAnalysis!.speechRanges.length +
+        ' ช่วง ใช้ RMS จากไฟล์ ' + (media.narration ? 'เสียงพากย์' : 'วิดีโอต้นฉบับ') +
+        ' (ไม่ได้รู้จำคำพูด)'
+      )
+    } else {
+      const sourceDuration = audioAnalysis?.duration && audioAnalysis.duration > 0
+        ? audioAnalysis.duration
+        : narrationDuration > 0 ? narrationDuration : duration > 0 ? duration : 10
+      generated = estimateSubtitles(segments.map(segment => segment.text), sourceDuration)
+        .map((caption, index) => ({
+          ...caption,
+          timingSource: 'text-estimate',
+          sourceStart: segments[index].sourceStart,
+          sourceEnd: segments[index].sourceEnd,
+        }))
+      const reason = audioAnalysis && audioAnalysis.speechRanges.length === 0
+        ? 'ไม่พบช่วงเสียงที่ชัดเจน'
+        : analysisFailure || 'ไม่สามารถจัดแนวช่วงเสียงได้'
+      setAudioTimingStatus(reason + ' จึงประมาณเวลาจากความยาวข้อความแทน')
+    }
+
+    updateSubtitles(generated)
+    setSelectedSubtitle(generated[0]?.id ?? null)
+    setError('')
   }
 
   async function importScriptFile(file: File) {
@@ -295,13 +562,13 @@ export default function App() {
       setError('เลื่อนจุดเล่นไปตำแหน่งกลางซับไตเติลก่อนแบ่ง')
       return
     }
-    const segmentLength = item.text.length
-    const splitAt = Math.min(segmentLength - 1, Math.max(1, Math.round(segmentLength / 2)))
-    const firstText = item.text.slice(0, splitAt).trim()
-    const secondText = item.text.slice(splitAt).trim()
-    if (!firstText || !secondText) return
-    const first = { ...item, end: midpoint, text: firstText, estimated: false }
-    const second = { ...item, id: uid(), start: midpoint, text: secondText, estimated: false }
+    const parts = splitTextAtWordBoundary(item.text)
+    if (!parts) {
+      setError('ไม่พบจุดแบ่งที่เหมาะสมระหว่างคำ')
+      return
+    }
+    const first = { ...item, end: midpoint, text: parts[0], estimated: false }
+    const second = { ...item, id: uid(), start: midpoint, text: parts[1], estimated: false }
     const index = subtitles.findIndex(caption => caption.id === item.id)
     const next = [...subtitles]
     next.splice(index, 1, first, second)
@@ -340,6 +607,7 @@ export default function App() {
       setError('เบราว์เซอร์นี้ไม่รองรับ MediaRecorder สำหรับส่งออก')
       return
     }
+    exportCancelRequestedRef.current = false
     setExporting(true)
     setExportProgress(0)
     setExportResult(null)
@@ -349,7 +617,12 @@ export default function App() {
     canvas.width = settings.width
     canvas.height = settings.height
     const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    if (!ctx) {
+      setError('ไม่สามารถสร้าง Canvas สำหรับส่งออกได้')
+      setExporting(false)
+      return
+    }
+    await ensureSubtitleFont(settings.subtitleStyle)
     const exportVideo = document.createElement('video')
     exportVideo.src = mediaUrls.video
     exportVideo.muted = settings.muteOriginal
@@ -367,12 +640,25 @@ export default function App() {
     const connectElement = (element: HTMLMediaElement, volume: number) => {
       const source = audioContext.createMediaElementSource(element)
       const gain = audioContext.createGain()
-      gain.gain.value = volume
+      gain.gain.value = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0))
       source.connect(gain).connect(destination)
+      return source
     }
+    let exportNarration: HTMLAudioElement | null = null
+    let exportMusic: HTMLAudioElement | null = null
     if (!settings.muteOriginal) connectElement(exportVideo, settings.originalVolume)
-    if (narrationRef.current && mediaUrls.narration) connectElement(narrationRef.current, settings.narrationVolume)
-    if (musicRef.current && mediaUrls.music) connectElement(musicRef.current, settings.musicVolume)
+    if (mediaUrls.narration) {
+      exportNarration = document.createElement('audio')
+      exportNarration.src = mediaUrls.narration
+      exportNarration.preload = 'auto'
+      connectElement(exportNarration, settings.narrationVolume)
+    }
+    if (mediaUrls.music) {
+      exportMusic = document.createElement('audio')
+      exportMusic.src = mediaUrls.music
+      exportMusic.preload = 'auto'
+      connectElement(exportMusic, settings.musicVolume)
+    }
 
     const canvasStream = canvas.captureStream(settings.fps)
     const stream = new MediaStream([...canvasStream.getVideoTracks(), ...destination.stream.getAudioTracks()])
@@ -392,27 +678,41 @@ export default function App() {
     const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 })
     const chunks: Blob[] = []
     recorder.ondataavailable = event => event.data.size && chunks.push(event.data)
+    exportRecorderRef.current = recorder
     recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: mimeType })
-      const url = URL.createObjectURL(blob)
-      setExportResult({
-        url,
-        name: `${projectName || 'pai-studio'}.${mimeType.includes('mp4') ? 'mp4' : 'webm'}`,
-      })
-      setExportProgress(100)
-      setExporting(false)
+      exportRecorderRef.current = null
+      if (exportCancelRequestedRef.current) {
+        exportCancelRequestedRef.current = false
+        setExportResult(null)
+        setExportProgress(0)
+        setExporting(false)
+        setError('ยกเลิกการส่งออกแล้ว')
+      } else {
+        const blob = new Blob(chunks, { type: mimeType })
+        const url = URL.createObjectURL(blob)
+        setExportResult({ url, name: projectName + (mimeType.includes('mp4') ? '.mp4' : '.webm') })
+        setExportProgress(100)
+        setExporting(false)
+      }
       stream.getTracks().forEach(track => track.stop())
+      exportVideo.pause()
+      exportNarration?.pause()
+      exportMusic?.pause()
+      exportVideo.removeAttribute('src')
+      exportNarration?.removeAttribute('src')
+      exportMusic?.removeAttribute('src')
       void audioContext.close()
     }
 
     const effectiveDuration = Math.max(duration, 0.1)
     exportVideo.currentTime = 0
-    if (narrationRef.current) narrationRef.current.currentTime = 0
-    if (musicRef.current) musicRef.current.currentTime = 0
+    if (exportNarration) exportNarration.currentTime = 0
+    if (exportMusic) exportMusic.currentTime = 0
     recorder.start(250)
+    await audioContext.resume()
     await exportVideo.play()
-    if (narrationRef.current) await narrationRef.current.play().catch(() => undefined)
-    if (musicRef.current) await musicRef.current.play().catch(() => undefined)
+    if (exportNarration) await exportNarration.play().catch(() => undefined)
+    if (exportMusic) await exportMusic.play().catch(() => undefined)
     const start = performance.now()
     const imageElements = await Promise.all(overlays.map(async overlay => {
       const image = new Image()
@@ -461,7 +761,7 @@ export default function App() {
       })
 
       const caption = subtitles.find(item => time >= item.start && time <= item.end)
-      if (caption) drawCaption(ctx!, canvas, caption.text, settings)
+      if (caption) drawSubtitle(ctx!, canvas, caption.text, settings, time - caption.start, caption.style)
       if (settings.cta.enabled && time >= settings.cta.start && time <= settings.cta.end) {
         ctx!.save()
         ctx!.font = `800 ${Math.round(canvas.width * 0.038)}px Kanit, sans-serif`
@@ -477,8 +777,8 @@ export default function App() {
       else {
         recorder.stop()
         exportVideo.pause()
-        narrationRef.current?.pause()
-        musicRef.current?.pause()
+        exportNarration?.pause()
+        exportMusic?.pause()
       }
     }
     requestAnimationFrame(drawFrame)
@@ -490,6 +790,20 @@ export default function App() {
     anchor.href = exportResult.url
     anchor.download = exportResult.name
     anchor.click()
+  }
+
+  function resetSubtitleStyle() {
+    setSettings(prev => ({ ...prev, subtitleStyle: { ...defaultSettings.subtitleStyle } }))
+    updateSubtitles(subtitles.map(caption => ({ ...caption, style: undefined })))
+  }
+
+  function applySubtitleStyleToAll() {
+    if (!subtitles.length) {
+      setError('ยังไม่มีคำบรรยายให้ใช้สไตล์')
+      return
+    }
+    updateSubtitles(subtitles.map(caption => ({ ...caption, style: { ...settings.subtitleStyle } })))
+    setError('')
   }
 
   function changeSetting<K extends keyof ProjectSettings>(key: K, value: ProjectSettings[K]) {
@@ -521,19 +835,35 @@ export default function App() {
     const preview = event.currentTarget.closest('.preview-stage') as HTMLElement
     if (!preview) return
     const rect = preview.getBoundingClientRect()
+    if (!(rect.width > 0) || !(rect.height > 0)) return
     const update = (pointerEvent: PointerEvent) => {
+      const x = Math.max(5, Math.min(95, (pointerEvent.clientX - rect.left) / rect.width * 100))
+      const y = Math.max(5, Math.min(95, (pointerEvent.clientY - rect.top) / rect.height * 100))
       setSettings(prev => ({
         ...prev,
-        subtitleStyle: {
-          ...prev.subtitleStyle,
-          x: Math.max(5, Math.min(95, (pointerEvent.clientX - rect.left) / rect.width * 100)),
-          y: Math.max(5, Math.min(95, (pointerEvent.clientY - rect.top) / rect.height * 100)),
-        },
+        subtitleStyle: { ...prev.subtitleStyle, x, y },
       }))
+      if (activeSubtitle?.style) {
+        setSubtitles(items => items.map(item => item.id === activeSubtitle.id
+          ? { ...item, style: { ...item.style!, x, y } }
+          : item))
+      }
     }
     update(event.nativeEvent)
     window.addEventListener('pointermove', update)
     window.addEventListener('pointerup', () => window.removeEventListener('pointermove', update), { once: true })
+  }
+
+  function createAutoProject() {
+    createProject()
+    setActiveTab('text')
+    setMobileSheetOpen(true)
+  }
+
+  function createManualProject() {
+    createProject()
+    setActiveTab('media')
+    setMobileSheetOpen(true)
   }
 
   if (screen === 'home') {
@@ -541,6 +871,8 @@ export default function App() {
       <HomeScreen
         projects={projects}
         createProject={createProject}
+        createAutoProject={createAutoProject}
+        createManualProject={createManualProject}
         restoreProject={restoreProject}
         renameProject={async project => {
           const name = window.prompt('ชื่อโปรเจกต์', project.name)
@@ -557,53 +889,13 @@ export default function App() {
     )
   }
 
-  function drawCaption(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, text: string, settings: ProjectSettings) {
-    const style = settings.subtitleStyle
-    const maxWidth = canvas.width * 0.82
-    ctx.save()
-    ctx.font = `${style.fontWeight} ${Math.round(style.fontSize * canvas.width / 360)}px ${style.fontFamily}, sans-serif`
-    ctx.textAlign = style.alignment
-    ctx.textBaseline = 'middle'
-    ctx.lineWidth = style.outline * canvas.width / 360
-    ctx.strokeStyle = style.outlineColor
-    ctx.fillStyle = style.color
-    ctx.shadowColor = 'rgba(0,0,0,.8)'
-    ctx.shadowBlur = style.shadow * canvas.width / 360
-    ctx.globalAlpha = style.opacity
-
-    const words = text.split('')
-    const lines: string[] = []
-    let line = ''
-    words.forEach(char => {
-      const candidate = line + char
-      if (ctx.measureText(candidate).width > maxWidth && line) {
-        lines.push(line)
-        line = char
-      } else line = candidate
-    })
-    if (line) lines.push(line)
-    const lineHeight = style.fontSize * style.lineSpacing * canvas.width / 360
-    const x = canvas.width * style.x / 100
-    const y = canvas.height * style.y / 100
-    if (style.background) {
-      ctx.fillStyle = `rgba(0,0,0,${style.backgroundOpacity})`
-      const widest = Math.max(...lines.map(item => ctx.measureText(item).width))
-      ctx.fillRect(x - widest / 2 - 24, y - lines.length * lineHeight / 2 - 16, widest + 48, lines.length * lineHeight + 32)
-    }
-    ctx.fillStyle = style.color
-    lines.forEach((item, index) => {
-      const lineY = y + (index - (lines.length - 1) / 2) * lineHeight
-      if (style.outline > 0) ctx.strokeText(item, x, lineY)
-      ctx.fillText(item, x, lineY)
-    })
-    ctx.restore()
-  }
-
   function HomeScreen({
-    projects, createProject, restoreProject, renameProject, deleteProject,
+    projects, createProject, createAutoProject, createManualProject, restoreProject, renameProject, deleteProject,
   }: {
     projects: SavedProject[]
     createProject: () => void
+    createAutoProject: () => void
+    createManualProject: () => void
     restoreProject: (project: SavedProject) => void
     renameProject: (project: SavedProject) => void
     deleteProject: (project: SavedProject) => void
@@ -625,8 +917,8 @@ export default function App() {
               <span><b>สร้างโปรเจกต์ใหม่</b><small>เริ่มจากวิดีโอและสคริปต์ของแบม</small></span>
               <ChevronRight />
             </button>
-            <button className="mode-card" onClick={createProject}><WandSparkles /><span><b>ตัดต่ออัตโนมัติ</b><small>ประมาณเวลาและจัดซับไตเติล</small></span></button>
-            <button className="mode-card" onClick={createProject}><MousePointer2 /><span><b>ตัดต่อด้วยมือ</b><small>ควบคุมทุกช่วงเวลา</small></span></button>
+            <button className="mode-card" onClick={createAutoProject}><WandSparkles /><span><b>เริ่มจากบทพูด</b><small>แบ่งคำบรรยายและประมาณจังหวะเสียง</small></span></button>
+            <button className="mode-card" onClick={createManualProject}><MousePointer2 /><span><b>เริ่มจากวิดีโอ</b><small>นำเข้าสื่อและตัดต่อด้วยตัวเอง</small></span></button>
           </div>
           <div className="recent-heading"><h2>โปรเจกต์ล่าสุด</h2><span>{projects.length} รายการ</span></div>
           {projects.length ? (
@@ -661,7 +953,7 @@ export default function App() {
   }
 
   function MediaImport({
-    label, icon, kind, file, url, onImport, onRemove,
+    label, icon, kind, file, url, onImport, onRemove, missingName,
   }: {
     label: string
     icon: React.ReactNode
@@ -670,6 +962,7 @@ export default function App() {
     url: string
     onImport: (kind: 'video' | 'narration' | 'music', files: FileList | null) => void
     onRemove: () => void
+    missingName?: string
   }) {
     return file ? (
       <div className="media-item">
@@ -678,7 +971,7 @@ export default function App() {
         <button className="icon-button danger" onClick={onRemove} title="ลบ"><X /></button>
       </div>
     ) : (
-      <label className="import-box">{icon}<span><b>{label}</b><small>เลือกไฟล์จากอุปกรณ์</small></span><input type="file" accept={kind === 'video' ? 'video/mp4,video/webm,video/quicktime' : 'audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/webm'} onChange={event => onImport(kind, event.target.files)} /></label>
+      <label className="import-box">{icon}<span><b>{label}</b><small>{missingName ? 'ไฟล์ไม่ได้สำรองไว้: ' + missingName + ' — เลือกไฟล์ต้นฉบับใหม่' : 'เลือกไฟล์จากอุปกรณ์'}</small></span><input type="file" accept={kind === 'video' ? 'video/mp4,video/webm,video/quicktime' : 'audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/webm'} onChange={event => onImport(kind, event.target.files)} /></label>
     )
   }
 
@@ -714,7 +1007,7 @@ export default function App() {
     )
   }
 
-  function SubtitleStyle({ settings, setSettings }: { settings: ProjectSettings; setSettings: React.Dispatch<React.SetStateAction<ProjectSettings>> }) {
+  function SubtitleStyle({ settings, setSettings, onReset, onApplyAll }: { settings: ProjectSettings; setSettings: React.Dispatch<React.SetStateAction<ProjectSettings>>; onReset: () => void; onApplyAll: () => void }) {
     const style = settings.subtitleStyle
     const change = (key: keyof ProjectSettings['subtitleStyle'], value: string | number | boolean) =>
       setSettings(prev => ({ ...prev, subtitleStyle: { ...prev.subtitleStyle, [key]: value } }))
@@ -742,6 +1035,8 @@ export default function App() {
         <select value={settings.captionAnimation} onChange={event => setSettings(prev => ({ ...prev, captionAnimation: event.target.value as ProjectSettings['captionAnimation'] }))}>
           <option value="none">ไม่มี</option><option value="fade">ค่อยๆปรากฏ</option><option value="pop">เด้งขึ้น</option><option value="bounce">กระดอน</option><option value="slideUp">เลื่อนขึ้น</option><option value="slideDown">เลื่อนลง</option><option value="zoom">ซูมเข้า</option>
         </select>
+        <button className="secondary full-button" onClick={onReset}>รีเซ็ตสไตล์ข้อความ</button>
+        <button className="secondary full-button" onClick={onApplyAll}>ใช้กับทุกข้อความ</button>
       </>
     )
   }
@@ -842,7 +1137,7 @@ export default function App() {
   return (
     <div className="editor-shell">
       <header className="topbar">
-        <button className="icon-button back-button" onClick={() => setScreen('home')} title="กลับหน้าแรก"><ChevronLeft /></button>
+        <button className="icon-button back-button" onClick={goHome} title="กลับหน้าหลัก"><ChevronLeft /><span>หน้าหลัก</span></button>
         <div className="brand-mini"><div className="brand-mark">P</div><div><b>PAI STUDIO</b><small>AI VIDEO EDITOR</small></div></div>
         <input className="project-name" value={projectName} onChange={event => setProjectName(event.target.value)} aria-label="ชื่อโปรเจกต์" />
         <div className="history-controls">
@@ -865,9 +1160,9 @@ export default function App() {
           {activeTab === 'media' && (
             <>
               <PanelTitle title="สื่อและโปรเจกต์" />
-              <MediaImport label="วิดีโอสินค้า" icon={<MonitorPlay />} kind="video" file={media.video} url={mediaUrls.video} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, video: null }))} />
-              <MediaImport label="เสียงบรรยาย" icon={<FileAudio />} kind="narration" file={media.narration} url={mediaUrls.narration} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, narration: null }))} />
-              <MediaImport label="เพลงประกอบ" icon={<Music2 />} kind="music" file={media.music} url={mediaUrls.music} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, music: null }))} />
+              <MediaImport label="วิดีโอสินค้า" icon={<MonitorPlay />} kind="video" file={media.video} url={mediaUrls.video} missingName={missingMediaNames.video} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, video: null }))} />
+              <MediaImport label="เสียงบรรยาย" icon={<FileAudio />} kind="narration" file={media.narration} url={mediaUrls.narration} missingName={missingMediaNames.narration} onImport={importMedia} onRemove={() => { setMedia(prev => ({ ...prev, narration: null })); setNarrationDuration(0) }} />
+              <MediaImport label="เพลงประกอบ" icon={<Music2 />} kind="music" file={media.music} url={mediaUrls.music} missingName={missingMediaNames.music} onImport={importMedia} onRemove={() => setMedia(prev => ({ ...prev, music: null }))} />
               <label className="import-box"><ImagePlus /><span><b>รูปสินค้า</b><small>เลือกหลายภาพได้</small></span><input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={event => void importImages(event.target.files)} /></label>
               <div className="option-block">
                 <label className="toggle-row"><span>ปิดเสียงต้นฉบับวิดีโอ</span><input type="checkbox" checked={settings.muteOriginal} onChange={event => changeSetting('muteOriginal', event.target.checked)} /></label>
@@ -888,10 +1183,20 @@ export default function App() {
               {settings.subtitleMode === 'script' && (
                 <>
                   <label className="field-label">สคริปต์ภาษาไทย</label>
-                  <textarea className="script-area" value={script} onChange={event => setScript(event.target.value)} placeholder={'บรรทัดที่ 1\nบรรทัดที่ 2'} />
+                  <textarea className="script-area" value={script} onChange={event => setScript(event.target.value)} placeholder="วางบทพูดทั้งหมดได้ในครั้งเดียว ไม่ต้องแบ่งบรรทัดเอง" />
+                  <label className="field-label">ความยาวข้อความ</label>
+                  <Segmented options={[[ "short", "สั้น" ], [ "medium", "ปานกลาง" ], [ "long", "ยาว" ]]} value={settings.subtitleLength ?? "medium"} onChange={value => changeSetting("subtitleLength", value as ProjectSettings["subtitleLength"])} />
+                  <div className="option-block">
+                    <label className="toggle-row"><span>แบ่งข้อความอัตโนมัติ</span><input type="checkbox" checked={settings.autoSplitSubtitles !== false} onChange={event => changeSetting('autoSplitSubtitles', event.target.checked)} /></label>
+                    <label className="toggle-row"><span>รักษาคำศัพท์ภาษาอังกฤษ</span><input type="checkbox" checked={settings.preserveEnglishTerms !== false} onChange={event => changeSetting('preserveEnglishTerms', event.target.checked)} /></label>
+                    <label className="toggle-row"><span>รักษาตัวเลขและหน่วย</span><input type="checkbox" checked={settings.preserveNumbersAndUnits !== false} onChange={event => changeSetting('preserveNumbersAndUnits', event.target.checked)} /></label>
+                  </div>
+                  <label className="field-label">การกำหนดเวลา</label>
+                  <div className="warning">ประมาณจังหวะจากเสียง (Web Audio RMS) ใช้ไฟล์เสียงพากย์ก่อน หากไม่มีจะลองใช้เสียงในวิดีโอเมื่อเบราว์เซอร์อ่านได้</div>
+                  <small className="notice">ระบบตรวจจับพลังงานเสียงและช่วงเงียบ ไม่ได้รู้จำคำพูด หากใช้เสียงวิดีโอจะเล่นวิดีโอแบบปิดเสียงระหว่างวิเคราะห์ จึงเป็นเวลาโดยประมาณและแก้ไขได้ภายหลัง</small>
+                  <small className="notice">{audioTimingStatus}</small>
                   <label className="compact-button"><FileText /> นำเข้า .txt<input type="file" accept=".txt,text/plain" onChange={event => event.target.files?.[0] && void importScriptFile(event.target.files[0])} /></label>
-                  <button className="primary full-button" onClick={generateFromScript}><WandSparkles /> สร้างเวลาโดยประมาณ</button>
-                  <small className="notice">เวลากำหนดโดยประมาณจากความยาวข้อความ ไม่ใช่การจัดตำแหน่งคำด้วย AI</small>
+                  <button className="primary full-button" onClick={() => void generateFromScript()}><WandSparkles /> สร้างคำบรรยายอัตโนมัติ</button>
                 </>
               )}
               {settings.subtitleMode === 'srt' && (
@@ -927,7 +1232,7 @@ export default function App() {
             </>
           )}
           {activeTab === 'style' && (
-            <SubtitleStyle settings={settings} setSettings={setSettings} />
+            <SubtitleStyle settings={settings} setSettings={setSettings} onReset={resetSubtitleStyle} onApplyAll={applySubtitleStyleToAll} />
           )}
           {activeTab === 'effects' && (
             <>
@@ -936,9 +1241,10 @@ export default function App() {
               <div className="overlay-list">
                 {overlays.map(overlay => (
                   <div className="overlay-row" key={overlay.id}>
-                    <img src={overlay.url} alt="" />
+                    {overlay.url ? <img src={overlay.url} alt="" /> : <span className="overlay-placeholder"><ImagePlus /></span>}
                     <div>
                       <b>{overlay.name}</b>
+                      {!overlay.url && <small>ไฟล์ภาพไม่ได้สำรองไว้ — เลือกภาพต้นฉบับใหม่จากแท็บสื่อ</small>}
                       <div className="mini-time">
                         <input type="number" step="0.1" value={overlay.start} onChange={event => setOverlays(items => items.map(item => item.id === overlay.id ? { ...item, start: Number(event.target.value) } : item))} />
                         <input type="number" step="0.1" value={overlay.end} onChange={event => setOverlays(items => items.map(item => item.id === overlay.id ? { ...item, end: Number(event.target.value) } : item))} />
@@ -981,7 +1287,7 @@ export default function App() {
             ) : (
               <div className="empty-preview"><MonitorPlay /><b>ยังไม่มีวิดีโอ</b><small>ลากวิดีโอหรือเลือกรูปแบบวิดีโอจากแท็บสื่อ</small></div>
             )}
-            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} />}
+            {mediaUrls.narration && <audio ref={narrationRef} src={mediaUrls.narration} preload="metadata" onLoadedMetadata={event => setNarrationDuration(event.currentTarget.duration)} />}
             {mediaUrls.music && <audio ref={musicRef} src={mediaUrls.music} />}
             {settings.safeZone && <div className="safe-zone"><div /><div /></div>}
             {overlays.filter(overlay => currentTime >= overlay.start && currentTime <= overlay.end).map(overlay => (
@@ -991,15 +1297,17 @@ export default function App() {
             {activeSubtitle && (
               <div className="preview-caption" onPointerDown={dragSubtitle}
                 style={{
-                  left: `${settings.subtitleStyle.x}%`, top: `${settings.subtitleStyle.y}%`,
-                  color: settings.subtitleStyle.color, fontFamily: settings.subtitleStyle.fontFamily,
-                  fontSize: `${settings.subtitleStyle.fontSize / 12}%`, fontWeight: settings.subtitleStyle.fontWeight,
-                  WebkitTextStroke: `${settings.subtitleStyle.outline}px ${settings.subtitleStyle.outlineColor}`,
-                  textAlign: settings.subtitleStyle.alignment, opacity: settings.subtitleStyle.opacity,
-                  lineHeight: settings.subtitleStyle.lineSpacing,
-                  background: settings.subtitleStyle.background ? `rgba(0,0,0,${settings.subtitleStyle.backgroundOpacity})` : 'transparent',
-                  textShadow: `0 ${settings.subtitleStyle.shadow}px ${settings.subtitleStyle.shadow * 2}px rgba(0,0,0,.8)`,
-                }}>{activeSubtitle.text}</div>
+                  left: String(activeSubtitleStyle.x) + '%', top: String(activeSubtitleStyle.y) + '%',
+                  color: activeSubtitleStyle.color,
+                  fontSize: String(activeSubtitleStyle.fontSize / 1080 * 100) + 'cqw', fontWeight: activeSubtitleStyle.fontWeight,
+                  WebkitTextStroke: String(activeSubtitleStyle.outline / 1080 * 100) + 'cqw ' + activeSubtitleStyle.outlineColor,
+                  textAlign: activeSubtitleStyle.alignment, opacity: activeSubtitleStyle.opacity * previewAnimation.opacity,
+                  lineHeight: activeSubtitleStyle.lineSpacing, whiteSpace: 'pre-line', wordBreak: 'keep-all', overflowWrap: 'normal',
+                  textShadow: '0 ' + String(activeSubtitleStyle.shadow / 1080 * 100) + 'cqw ' + String(activeSubtitleStyle.shadow * 2 / 1080 * 100) + 'cqw rgba(0,0,0,.75)',
+                  fontFamily: '"' + activeSubtitleStyle.fontFamily + '", "Noto Sans Thai", Tahoma, system-ui, sans-serif',
+                  background: activeSubtitleStyle.background ? 'rgba(0,0,0,' + activeSubtitleStyle.backgroundOpacity + ')' : 'transparent',
+                  transform: 'translate(-50%, -50%) translateY(' + String(previewAnimation.offsetY / 1080 * 100) + 'cqw) scale(' + previewAnimation.scale + ')',
+                }}>{previewSubtitleText}</div>
             )}
             {settings.cta.enabled && currentTime >= settings.cta.start && currentTime <= settings.cta.end && (
               <div className="preview-cta" style={{ left: `${settings.cta.x}%`, top: `${settings.cta.y}%`, color: settings.cta.color }}>{settings.cta.text}</div>
