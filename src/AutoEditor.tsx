@@ -11,6 +11,7 @@ import {
   createCaptionBlocks,
   createCaptionSettings,
   validateCaptionSettings,
+  validateCaptionBlocks,
   type AutoEditorMode,
   type CaptionPreset,
   type CaptionSettings,
@@ -1388,6 +1389,7 @@ export default function AutoEditor({
       const settings = validateCaptionSettings(captionSettings)
       setCaptionSettings(settings)
       const blocks = createCaptionBlocks(aligned, settings, makeMeasureText())
+      const blockValidation = validateCaptionBlocks(aligned, blocks)
       const nextCaptions: Caption[] = blocks.map(block => ({
         ...block,
         timingMode: block.estimated
@@ -1401,7 +1403,8 @@ export default function AutoEditor({
         aligned.coverage < 0.9 ||
         aligned.unmatchedTokenCount > 0 ||
         aligned.numericMismatches.length > 0 ||
-        aligned.timingCount < aligned.alignedTokens.length
+        aligned.timingCount < aligned.alignedTokens.length ||
+        !blockValidation.valid
       )
 
       setCaptions(nextCaptions)
@@ -1480,6 +1483,22 @@ export default function AutoEditor({
     nextCaptions: Caption[]
   ) {
     if (!isCurrent(job)) return
+
+    if (!nextCaptions.length || nextCaptions.some((caption, index) =>
+      !Number.isFinite(caption.start) ||
+      !Number.isFinite(caption.end) ||
+      caption.start < 0 ||
+      caption.end <= caption.start ||
+      (index > 0 && caption.start < nextCaptions[index - 1].end - 0.02)
+    )) {
+      setError("มีคำบรรยายที่เวลาไม่ถูกต้องหรือซ้อนทับกัน กรุณาตรวจสอบก่อนส่งออก")
+      setPhase("review-required")
+      updateStudioDiagnostics({
+        status: "ส่งออกไม่ได้: ต้องแก้ไข Timing ของคำบรรยาย",
+        error: "Invalid or overlapping caption timing",
+      })
+      return
+    }
 
     renderControllerRef.current?.abort()
 
@@ -2234,7 +2253,7 @@ export default function AutoEditor({
               <button
                 type="button"
                 className="auto-primary"
-                disabled={busy || (phase === "review-required" && !reviewAcknowledged) || captions.length === 0 || !jobRef.current}
+                disabled={busy || (phase === "review-required" && !reviewAcknowledged) || captions.length === 0 || !jobRef.current || captions.some((caption, index) => !Number.isFinite(caption.start) || !Number.isFinite(caption.end) || caption.start < 0 || caption.end <= caption.start || (index > 0 && caption.start < captions[index - 1].end - 0.02))}
                 onClick={() => {
                   const activeJob = jobRef.current
                   if (activeJob && captions.length) void render(activeJob, captions)
