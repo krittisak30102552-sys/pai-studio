@@ -37,4 +37,4 @@ describe("safe ASR timestamp normalization", () => {
     expect(result.words).toHaveLength(0)
     expect(result.dropped).toBe(1)
   })
-}
+})
