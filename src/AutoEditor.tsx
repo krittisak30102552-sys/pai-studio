@@ -1412,10 +1412,13 @@ export default function AutoEditor({
         ? "พบข้อความบางส่วนที่อาจไม่ตรงกับเสียงพากย์ กรุณาตรวจสอบก่อนส่งออก"
         : "")
 
-      const finalTimingMode = nextCaptions.some(item => item.estimated)
-        ? "estimated"
-        : aligned.timingMode
-      setTimingMode(finalTimingMode === "unavailable" ? null : finalTimingMode)
+      const finalTimingMode: TimingMode | null =
+        nextCaptions.some(item => item.estimated) || aligned.timingMode === "mixed"
+          ? "estimated"
+          : aligned.timingMode === "word" || aligned.timingMode === "segment"
+            ? aligned.timingMode
+            : null
+      setTimingMode(finalTimingMode)
 
       if (aligned.timingMode === "unavailable" || nextCaptions.length === 0) {
         setTimingNote("AI ถอดข้อความได้ แต่ไม่พบ Timing Evidence ที่เชื่อถือได้ จึงยังไม่สร้างคำบรรยายที่มีเวลาเทียม")
@@ -1439,7 +1442,7 @@ export default function AutoEditor({
       ].filter(Boolean).join(" • "))
 
       updateStudioDiagnostics({
-        timingMode: finalTimingMode,
+        timingMode: finalTimingMode ?? "unavailable",
         captionCount: nextCaptions.length,
         status: needsReview ? "ต้องตรวจสอบการจับคู่" : "พร้อมตรวจสอบและแก้ไขข้อความ",
         error: null,
