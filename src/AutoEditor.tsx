@@ -1349,144 +1349,105 @@ export default function AutoEditor({
     try {
       setPhase("grouping")
       setProgress(null)
+      setStatus("กำลังจับคู่บทพูดกับข้อความที่ AI ฟังได้...")
 
-      setStatus(
-        "กำลังแบ่งคำภาษาไทยและจัดข้อความตามเสียง..."
+      await document.fonts.load("800 72px Kanit").catch(() => undefined)
+      await document.fonts.ready
+      if (!isCurrent(job)) return
+
+      const originalScript = forceAiText || job.mode === "auto-transcribe"
+        ? result.text
+        : job.script
+      const duration = result.audioDuration ??
+        Math.max(0, ...result.words.map(item => item.end), ...result.segments.map(item => item.end))
+
+      const aligned = alignScriptToTranscript({
+        originalScript,
+        transcript: result.text,
+        words: result.words.map((item, index) => ({
+          id: `word-${index}`,
+          text: item.text,
+          start: item.start,
+          end: item.end,
+          source: "asr-word" as const,
+        })),
+        segments: result.segments.map((item, index) => ({
+          id: `segment-${index}`,
+          text: item.text,
+          start: item.start,
+          end: item.end,
+          source: "asr-segment" as const,
+        })),
+        duration,
+        signal: job.controller.signal,
+      })
+
+      if (!isCurrent(job)) return
+      setAlignmentResult(aligned)
+
+      const settings = validateCaptionSettings(captionSettings)
+      setCaptionSettings(settings)
+      const blocks = createCaptionBlocks(aligned, settings, makeMeasureText())
+      const nextCaptions: Caption[] = blocks.map(block => ({
+        ...block,
+        timingMode: block.estimated
+          ? "estimated"
+          : block.timingSource === "asr-segment"
+            ? "segment"
+            : "word",
+      }))
+
+      const needsReview = job.mode === "script-sync" && (
+        aligned.coverage < 0.9 ||
+        aligned.unmatchedTokenCount > 0 ||
+        aligned.numericMismatches.length > 0 ||
+        aligned.timingCount < aligned.alignedTokens.length
       )
 
-      await document.fonts
-        .load("800 72px Kanit")
-        .catch(() => undefined)
-
-      await document.fonts.ready
-
-      if (!isCurrent(job)) return
-
-      const measureText = makeMeasureText()
-
-      const useScript =
-        Boolean(job.script.trim()) && !forceAiText
-
-      let nextCaptions: Caption[] = []
-
-      if (result.timingMode === "segment") {
-        if (!result.segments.length) {
-          throw new Error(
-            "AI ไม่พบช่วงเวลาคำพูดที่ใช้งานได้"
-          )
-        }
-
-        if (useScript) {
-          setAlignmentWarning(
-            "โมเดลนี้ให้เวลาได้เฉพาะระดับช่วงเสียง " +
-            "จึงยังไม่สามารถจับคู่บทพูดต้นฉบับในระดับคำได้อย่างน่าเชื่อถือ " +
-            "คุณสามารถเลือกใช้ข้อความที่ AI ถอดเสียงแทนได้"
-          )
-
-          setPhase("alignment")
-          setStatus("ต้องตรวจสอบการจับคู่บทพูด")
-
-          return
-        }
-
-        const grouped = captionsFromSegments(
-          result.segments,
-          measureText
-        )
-
-        nextCaptions = grouped.captions
-
-        if (grouped.estimated) {
-          setTimingMode("estimated")
-
-          setTimingNote(previous =>
-            [
-              previous,
-              "เวลาภายในบางช่วงเป็นค่าประมาณจากขอบเขตเสียง กรุณาตรวจสอบก่อนส่งออก",
-            ].filter(Boolean).join(" • ")
-          )
-        }
-
-        setCaptionSource("ai")
-      } else {
-        if (!result.words.length) {
-          throw new Error(
-            "AI ไม่พบคำพูดที่มีเวลาระดับคำ"
-          )
-        }
-
-        if (useScript) {
-          const aligned = alignOriginalScript(
-            job.script,
-            result.words,
-            measureText
-          )
-
-          if (
-            aligned.matchRatio < 0.82 ||
-            aligned.unmatchedGroups > 0
-          ) {
-            setAlignmentWarning(
-              `บทพูดจับคู่กับเสียงได้ ` +
-              `${Math.round(aligned.matchRatio * 100)}% ` +
-              `และมี ${aligned.unmatchedGroups} ช่วงที่จับคู่เวลาไม่ได้ ` +
-              `ระบบหยุดก่อนสร้างวิดีโอเพื่อป้องกันซับผิดเวลา`
-            )
-
-            setStatus(
-              "พบความคลาดเคลื่อนระหว่างบทพูดกับเสียง"
-            )
-
-            setPhase("alignment")
-
-            return
-          }
-
-          nextCaptions = aligned.captions
-
-          setCaptionSource("manual")
-        } else {
-          nextCaptions = groupTimedWords(
-            result.words,
-            measureText,
-            CAPTION_OPTIONS
-          )
-
-          setCaptionSource("ai")
-        }
-      }
-
-      if (!nextCaptions.length) {
-        throw new Error(
-          "ไม่สามารถสร้างคำบรรยายจากข้อมูลเวลาที่ได้รับได้"
-        )
-      }
-
-      if (!isCurrent(job)) return
-
-      setAlignmentWarning("")
-      const hasEstimatedCaptions = nextCaptions.some(caption => caption.estimated === true)
-      const finalTimingMode = hasEstimatedCaptions
-        ? "estimated"
-        : result.timingMode
-
-      setTimingMode(finalTimingMode)
       setCaptions(nextCaptions)
+      setCaptionSource(job.mode === "script-sync" && !forceAiText ? "manual" : "ai")
+      setReviewAcknowledged(false)
+      setPreviewTime(0)
+      setAlignmentWarning(needsReview
+        ? "พบข้อความบางส่วนที่อาจไม่ตรงกับเสียงพากย์ กรุณาตรวจสอบก่อนส่งออก"
+        : "")
+
+      const finalTimingMode = nextCaptions.some(item => item.estimated)
+        ? "estimated"
+        : aligned.timingMode
+      setTimingMode(finalTimingMode === "unavailable" ? null : finalTimingMode)
+
+      if (aligned.timingMode === "unavailable" || nextCaptions.length === 0) {
+        setTimingNote("AI ถอดข้อความได้ แต่ไม่พบ Timing Evidence ที่เชื่อถือได้ จึงยังไม่สร้างคำบรรยายที่มีเวลาเทียม")
+        setPhase("review-required")
+        setStatus("ถอดข้อความแล้ว แต่ยังจับเวลาไม่ได้")
+        updateStudioDiagnostics({
+          timingMode: "unavailable",
+          captionCount: 0,
+          status: "ไม่มี Timing Evidence ที่เชื่อถือได้",
+        })
+        return
+      }
+
+      setPhase(needsReview ? "review-required" : "preview-ready")
+      setStatus(needsReview ? "พบข้อความที่ควรตรวจสอบ" : "พร้อมตรวจสอบและแก้ไขข้อความ")
+
+      const estimated = nextCaptions.filter(item => item.estimated).length
+      setTimingNote([
+        ...aligned.warnings,
+        estimated ? `มี ${estimated} ช่วงที่ใช้เวลาโดยประมาณ` : "",
+      ].filter(Boolean).join(" • "))
+
       updateStudioDiagnostics({
         timingMode: finalTimingMode,
         captionCount: nextCaptions.length,
-        status: "สร้างคำบรรยายสำเร็จ",
+        status: needsReview ? "ต้องตรวจสอบการจับคู่" : "พร้อมตรวจสอบและแก้ไขข้อความ",
+        error: null,
       })
-
-      await render(job, nextCaptions)
     } catch (cause) {
-      failJob(
-        job,
-        errorMessage(
-          cause,
-          "สร้างคำบรรยายไม่สำเร็จ"
-        )
-      )
+      if (!isCurrent(job)) return
+      if (cause instanceof DOMException && cause.name === "AbortError") return
+      failJob(job, errorMessage(cause, "จับคู่ข้อความกับเสียงไม่สำเร็จ"))
     }
   }
 
