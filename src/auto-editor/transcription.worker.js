@@ -1,4 +1,9 @@
-import { normalizeWordTimestamps } from "./timestamps";
+import {
+  inspectTimestampEvidence,
+  normalizeSegmentTimestamps,
+  normalizeWordTimestamps,
+} from "./timestamps";
+import { APP_VERSION, BUILD_SHA } from "../build-info";
 
 // ============================================================
 // PAI STUDIO
@@ -11,6 +16,10 @@ const TRANSFORMERS_CDN =
 
 const MODEL_ID =
   "onnx-community/whisper-tiny_timestamped";
+
+const MODEL_REVISION = "main";
+const TRANSFORMERS_VERSION = "4.3.2";
+const CAPABILITY_CACHE = "pai-studio-whisper-capabilities-v1";
 
 const PIPELINE_TASK = "automatic-speech-recognition";
 
@@ -46,6 +55,55 @@ function isActive(jobId) {
 function sendForJob(jobId, message) {
   if (isActive(jobId)) {
     send(message);
+  }
+}
+
+function sendWorkerIdentity(jobId) {
+  sendForJob(jobId, {
+    type: "worker-ready",
+    version: APP_VERSION,
+    buildSha: BUILD_SHA,
+    modelId: MODEL_ID,
+    modelRevision: MODEL_REVISION,
+  });
+}
+
+function getCapabilityCacheUrl(capabilityKey) {
+  const encoded = encodeURIComponent(capabilityKey);
+  return new URL(
+    `/__pai_studio_capabilities__/${encoded}`,
+    self.location.origin
+  ).toString();
+}
+
+async function hasCachedWordTimestampFailure(capabilityKey) {
+  if (unsupportedWordModes.has(capabilityKey)) return true;
+  try {
+    if (typeof caches === "undefined") return false;
+    const cache = await caches.open(CAPABILITY_CACHE);
+    return Boolean(await cache.match(getCapabilityCacheUrl(capabilityKey)));
+  } catch {
+    return false;
+  }
+}
+
+async function cacheWordTimestampFailure(capabilityKey) {
+  unsupportedWordModes.add(capabilityKey);
+  try {
+    if (typeof caches === "undefined") return;
+    const cache = await caches.open(CAPABILITY_CACHE);
+    await cache.put(
+      getCapabilityCacheUrl(capabilityKey),
+      new Response(JSON.stringify({
+        wordTimestamps: false,
+        modelId: MODEL_ID,
+        revision: MODEL_REVISION,
+        dtype: selectedDtype,
+        transformersVersion: TRANSFORMERS_VERSION,
+      }), { headers: { "Content-Type": "application/json" } })
+    );
+  } catch {
+    // Keep the in-memory capability cache if CacheStorage is unavailable.
   }
 }
 
@@ -195,6 +253,8 @@ function reportError(jobId, error) {
     detail: getErrorMessage(error),
     modelId: MODEL_ID,
     dtype: selectedDtype,
+    version: APP_VERSION,
+    buildSha: BUILD_SHA,
   });
 }
 
@@ -221,8 +281,9 @@ async function prepareModel(jobId) {
     );
   }
 
+  const registryOptions = { revision: MODEL_REVISION };
   const dtypes =
-    await ModelRegistry.get_available_dtypes(MODEL_ID);
+    await ModelRegistry.get_available_dtypes(MODEL_ID, registryOptions);
 
   if (!isActive(jobId)) return;
 
@@ -253,14 +314,21 @@ async function prepareModel(jobId) {
         await ModelRegistry.get_pipeline_files(
           PIPELINE_TASK,
           MODEL_ID,
-          { dtype }
+          { dtype, revision: MODEL_REVISION }
         );
 
       if (!isActive(jobId)) return;
 
+      const hasEncoder = Array.isArray(candidateFiles) &&
+        candidateFiles.some(file => /encoder_model.*\.onnx$/i.test(file));
+      const hasDecoder = Array.isArray(candidateFiles) &&
+        candidateFiles.some(file => /decoder_model.*\.onnx$/i.test(file));
+
       if (
         Array.isArray(candidateFiles) &&
-        candidateFiles.length > 0
+        candidateFiles.length > 0 &&
+        hasEncoder &&
+        hasDecoder
       ) {
         selectedDtype = dtype;
         files = candidateFiles;
@@ -296,7 +364,8 @@ async function prepareModel(jobId) {
       try {
         return await ModelRegistry.get_file_metadata(
           MODEL_ID,
-          file
+          file,
+          { revision: MODEL_REVISION }
         );
       } catch {
         return null;
@@ -327,7 +396,7 @@ async function prepareModel(jobId) {
       await ModelRegistry.is_pipeline_cached(
         PIPELINE_TASK,
         MODEL_ID,
-        { dtype: selectedDtype }
+        { dtype: selectedDtype, revision: MODEL_REVISION }
       )
     );
   } catch (error) {
@@ -354,11 +423,14 @@ async function prepareModel(jobId) {
   sendForJob(jobId, {
     type: "prepared",
     modelId: MODEL_ID,
+    modelRevision: MODEL_REVISION,
     dtype: selectedDtype,
     totalBytes,
     sizeKnown,
     cached,
     dtypes,
+    version: APP_VERSION,
+    buildSha: BUILD_SHA,
   });
 }
 
@@ -446,6 +518,7 @@ async function createTranscriber(jobId, device) {
       dtype: selectedDtype,
       device,
       progress_callback: createProgressCallback(jobId),
+      revision: MODEL_REVISION,
     }
   );
 
@@ -464,6 +537,10 @@ async function createTranscriber(jobId, device) {
   sendForJob(jobId, {
     type: "runtime",
     device,
+    modelId: MODEL_ID,
+    dtype: selectedDtype,
+    version: APP_VERSION,
+    buildSha: BUILD_SHA,
   });
 
   return transcriber;
@@ -489,38 +566,48 @@ async function disposeTranscriber(transcriber) {
 // TIMESTAMP NORMALIZATION
 // ============================================================
 
-function normalizeOutput(output, audioDuration) {
-  const chunks = Array.isArray(output?.chunks)
-    ? output.chunks
-    : [];
-
+function normalizeOutput(output, audioDuration, timingMode) {
+  const chunks = Array.isArray(output?.chunks) ? output.chunks : [];
   const rawItems = chunks.map(chunk => ({
     text: String(chunk?.text ?? ""),
-
-    start: Array.isArray(chunk?.timestamp)
-      ? chunk.timestamp[0]
-      : null,
-
-    end: Array.isArray(chunk?.timestamp)
-      ? chunk.timestamp[1]
-      : null,
+    start: Array.isArray(chunk?.timestamp) ? chunk.timestamp[0] : null,
+    end: Array.isArray(chunk?.timestamp) ? chunk.timestamp[1] : null,
   }));
-
-  const normalized = normalizeWordTimestamps(
-    rawItems,
-    audioDuration
-  );
-
-  const text =
-    String(output?.text ?? "").trim() ||
+  const text = String(output?.text ?? "").trim() ||
     rawItems.map(item => item.text).join("").trim();
+  const evidence = inspectTimestampEvidence(rawItems, audioDuration);
 
+  if (!evidence.reliable) {
+    return {
+      text,
+      items: [],
+      repaired: 0,
+      dropped: evidence.nonEmptyCount,
+      originalChunkCount: chunks.length,
+      evidence,
+    };
+  }
+
+  if (timingMode === "word") {
+    const normalized = normalizeWordTimestamps(rawItems, audioDuration);
+    return {
+      text,
+      items: normalized.words,
+      repaired: normalized.repaired,
+      dropped: normalized.dropped,
+      originalChunkCount: chunks.length,
+      evidence,
+    };
+  }
+
+  const normalized = normalizeSegmentTimestamps(rawItems, audioDuration);
   return {
     text,
-    items: normalized.words,
+    items: normalized.segments,
     repaired: normalized.repaired,
     dropped: normalized.dropped,
     originalChunkCount: chunks.length,
+    evidence,
   };
 }
 
@@ -550,15 +637,18 @@ async function transcribeAudio(
   const audioDuration = audio.length / SAMPLE_RATE;
 
   const capabilityKey =
-    `${MODEL_ID}:${selectedDtype}:${device}`;
+    `${MODEL_ID}@${MODEL_REVISION}:${selectedDtype}:${TRANSFORMERS_VERSION}:${device}`;
 
   let fallbackReason = null;
+  let wordTranscript = "";
+  const knownUnsupported = await hasCachedWordTimestampFailure(capabilityKey);
+  if (!isActive(jobId)) return null;
 
   // ----------------------------------------------------------
   // PRIMARY: WORD-LEVEL TIMESTAMPS
   // ----------------------------------------------------------
 
-  if (!unsupportedWordModes.has(capabilityKey)) {
+  if (!knownUnsupported) {
     setStatus(
       jobId,
       "โมเดลพร้อมแล้ว กำลังถอดเสียงภาษาไทยและจับเวลาระดับคำ..."
@@ -576,8 +666,10 @@ async function transcribeAudio(
 
       const normalized = normalizeOutput(
         output,
-        audioDuration
+        audioDuration,
+        "word"
       );
+      wordTranscript = normalized.text;
 
       console.info("[PAI AI] Word inference completed:", {
         seconds: getElapsedSeconds(startTime),
@@ -590,7 +682,8 @@ async function transcribeAudio(
 
       if (
         normalized.text &&
-        normalized.items.length > 0
+        normalized.items.length > 0 &&
+        normalized.evidence.reliable
       ) {
         return {
           text: normalized.text,
@@ -609,7 +702,8 @@ async function transcribeAudio(
       }
 
       fallbackReason =
-        "AI ถอดข้อความได้ แต่ไม่พบเวลาระดับคำที่ใช้ได้";
+        "AI ถอดข้อความได้ แต่หลักฐานเวลาในระดับคำไม่เพียงพอ";
+      await cacheWordTimestampFailure(capabilityKey);
     } catch (error) {
       if (!isActive(jobId)) return null;
 
@@ -619,7 +713,7 @@ async function transcribeAudio(
 
       fallbackReason = getErrorMessage(error);
 
-      unsupportedWordModes.add(capabilityKey);
+      await cacheWordTimestampFailure(capabilityKey);
 
       console.warn(
         "[PAI AI] Word timestamps unavailable:",
@@ -644,16 +738,39 @@ async function transcribeAudio(
 
   const segmentStartTime = performance.now();
 
-  const segmentOutput = await transcriber(
-    audio,
-    getInferenceOptions("segment")
-  );
+  let segmentOutput;
+  try {
+    segmentOutput = await transcriber(
+      audio,
+      getInferenceOptions("segment")
+    );
+  } catch (error) {
+    if (!isActive(jobId)) return null;
+    if (wordTranscript) {
+      sendForJob(jobId, {
+        type: "partial-transcript",
+        text: wordTranscript,
+        timingMode: "unavailable",
+        modelId: MODEL_ID,
+        dtype: selectedDtype,
+        device,
+        version: APP_VERSION,
+        buildSha: BUILD_SHA,
+        detail: getErrorMessage(error),
+      });
+      throw new Error(
+        "AI ถอดข้อความได้ แต่การจับเวลาระดับช่วงเสียงไม่สำเร็จ ข้อความที่ถอดได้ยังคงอยู่"
+      );
+    }
+    throw error;
+  }
 
   if (!isActive(jobId)) return null;
 
   const normalizedSegments = normalizeOutput(
     segmentOutput,
-    audioDuration
+    audioDuration,
+    "segment"
   );
 
   console.info("[PAI AI] Segment inference completed:", {
@@ -666,7 +783,8 @@ async function transcribeAudio(
 
   if (
     normalizedSegments.text &&
-    normalizedSegments.items.length > 0
+    normalizedSegments.items.length > 0 &&
+    normalizedSegments.evidence.reliable
   ) {
     return {
       text: normalizedSegments.text,
@@ -872,19 +990,14 @@ async function processTranscription(jobId, message) {
         timingWarnings: result.timingWarnings,
         droppedWords: result.droppedWords,
         fallbackReason: result.fallbackReason,
+        modelId: MODEL_ID,
+        modelRevision: MODEL_REVISION,
+        dtype: selectedDtype,
         device,
         processingSeconds: totalSeconds,
+        version: APP_VERSION,
+        buildSha: BUILD_SHA,
       });
-
-      // Compatibility guard for the current editor.
-      // Remove this guard after AutoEditor supports segments.
-
-      sendForJob(jobId, {
-        type: "error",
-        message:
-          "AI ถอดเสียงระดับช่วงพูดสำเร็จ แต่ Editor ยังต้องเชื่อมระบบเวลาสำรอง",
-      });
-
       return;
     }
 
@@ -909,6 +1022,12 @@ async function processTranscription(jobId, message) {
       dtype: selectedDtype,
       device,
       processingSeconds: totalSeconds,
+      modelId: MODEL_ID,
+      modelRevision: MODEL_REVISION,
+      dtype: selectedDtype,
+      device,
+      version: APP_VERSION,
+      buildSha: BUILD_SHA,
     });
   } finally {
     await disposeTranscriber(transcriber);
@@ -943,6 +1062,7 @@ self.onmessage = async event => {
 
   try {
     if (message.type === "prepare") {
+      sendWorkerIdentity(jobId);
       await prepareModel(jobId);
       return;
     }
