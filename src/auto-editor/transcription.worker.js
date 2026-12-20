@@ -539,6 +539,7 @@ async function createTranscriber(jobId, device) {
     device,
     modelId: MODEL_ID,
     dtype: selectedDtype,
+    modelLoadingSeconds: getElapsedSeconds(startTime),
     version: APP_VERSION,
     buildSha: BUILD_SHA,
   });

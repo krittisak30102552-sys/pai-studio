@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { APP_VERSION, BUILD_SHA } from "./build-info"
 import {
+  getStudioDiagnostics,
   resetStudioDiagnostics,
   updateStudioDiagnostics,
 } from "./studio-diagnostics"
@@ -76,6 +77,10 @@ interface TranscriptionData {
   droppedWords?: number
   processingSeconds?: number
   fallbackReason?: string
+  modelId?: string
+  modelRevision?: string
+  dtype?: string
+  device?: string
 }
 
 type WorkerMessage =

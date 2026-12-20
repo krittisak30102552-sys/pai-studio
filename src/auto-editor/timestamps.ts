@@ -84,7 +84,7 @@ export function inspectTimestampEvidence(
 
     if (startValid) {
       validStarts += 1
-      if (start! < previousStart - 0.1) nonMonotonic += 1
+      if (start! < previousStart - 0.02) nonMonotonic += 1
       if (Number.isFinite(previousEnd) && start! < previousEnd - 0.2) {
         severeOverlaps += 1
       }
