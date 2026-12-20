@@ -32,7 +32,9 @@ self.onmessage = async event => {
       env.useBrowserCache = true;
       env.allowLocalModels = false;
       const dtypes = await ModelRegistry.get_available_dtypes(MODEL_ID);
-      selectedDtype = dtypes.includes("q8") ? "q8" : dtypes.includes("q4") ? "q4" : "fp32";
+      const preferredDtypes = ["q4", "q8", "fp16", "fp32"];
+      selectedDtype = preferredDtypes.find(dtype => dtypes.includes(dtype)) || dtypes[0];
+      if (!selectedDtype) throw new Error("โมเดลนี้ไม่มีไฟล์ ONNX quantization ที่รองรับใน Transformers.js");
       const options = { dtype: selectedDtype };
       const files = await ModelRegistry.get_pipeline_files("automatic-speech-recognition", MODEL_ID, options);
       const metadata = await Promise.all(files.map(async file => {
