@@ -20,7 +20,7 @@ function wordTokens(text: string): Token[] {
 }
 
 function normalizeToken(value: string): string {
-  return value.toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "")
+  return value.toLocaleLowerCase("en").replace(/[^\p{L}\p{M}\p{N}]+/gu, "")
 }
 
 function editDistance(a: string, b: string): number {
