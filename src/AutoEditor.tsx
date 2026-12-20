@@ -96,7 +96,7 @@ interface TranscriptionData {
   text: string
   words: TimedWord[]
   segments: TimedWord[]
-  timingMode: "word" | "segment" | "unavailable"
+  timingMode: "word" | "segment" | "unavailable" | "unavailable"
   timingWarnings?: number
   droppedWords?: number
   processingSeconds?: number
@@ -1328,7 +1328,7 @@ export default function AutoEditor({
     setRecognizedText(result.text)
     setRecognizedWords(result.words)
     setRecognizedSegments(result.segments)
-    setTimingMode(result.timingMode)
+    setTimingMode(result.timingMode === "unavailable" ? null : result.timingMode)
 
     setAiSeconds(
       result.processingSeconds ?? null
