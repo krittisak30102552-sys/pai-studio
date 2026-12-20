@@ -158,7 +158,7 @@ export default function AutoPreview({
         }}
       />
       <div className="auto-preview-controls">
-        <button type="button" className="auto-secondary" onClick={() => void togglePlayback()}>
+        <button type="button" className="auto-secondary" disabled={!audioDuration || !videoDuration} onClick={() => void togglePlayback()}>
           {playing ? "หยุดชั่วคราว" : "เล่นตัวอย่าง"}
         </button>
         <input

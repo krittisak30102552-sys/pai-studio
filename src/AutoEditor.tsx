@@ -1806,6 +1806,7 @@ export default function AutoEditor({
                 const activeJob = jobRef.current
                 const cachedResult = pendingResultRef.current
                 setMode(nextMode)
+                updateStudioDiagnostics({ editorMode: nextMode, status: "เปลี่ยนโหมดแล้ว กำลังจัดผลวิเคราะห์เดิม" })
                 setError("")
                 setStatus(nextMode === "script-sync"
                   ? "กำลังจับคู่บทพูดกับผลถอดเสียงเดิม"
@@ -1935,6 +1936,7 @@ export default function AutoEditor({
                   !window.confirm("การแบ่งข้อความใหม่อาจเปลี่ยนข้อความที่คุณแก้ไขไว้ ต้องการแบ่งใหม่จากผลวิเคราะห์เดิมหรือไม่?")) return
                 const nextSettings = createCaptionSettings(nextPreset)
                 setPreset(nextPreset)
+                updateStudioDiagnostics({ captionPreset: nextPreset, status: "กำลังแบ่งคำบรรยายจากผลวิเคราะห์เดิม" })
                 setCaptionSettings(nextSettings)
                 if (alignmentResult) {
                   const next = createCaptionBlocks(alignmentResult, nextSettings, makeMeasureText())
@@ -1950,6 +1952,7 @@ export default function AutoEditor({
               onSettingsChange={nextSettings => {
                 const validated = validateCaptionSettings(nextSettings)
                 setCaptionSettings(validated)
+                updateStudioDiagnostics({ captionPreset: "custom", status: "กำลังแบ่งคำบรรยายจากผลวิเคราะห์เดิม" })
                 if (alignmentResult) {
                   const next = createCaptionBlocks(alignmentResult, validated, makeMeasureText())
                   setCaptions(next.map(item => ({
