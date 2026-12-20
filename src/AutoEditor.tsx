@@ -198,21 +198,6 @@ type WorkerMessage =
       buildSha?: string
     }
 
-interface TranscriptionData {
-  text: string
-  words: TimedWord[]
-  segments: TimedWord[]
-  timingMode: "word" | "segment"
-  timingWarnings?: number
-  droppedWords?: number
-  processingSeconds?: number
-  fallbackReason?: string
-  modelId?: string
-  modelRevision?: string
-  dtype?: string
-  device?: string
-}
-
 interface ProcessingJob {
   jobId: number
   controller: AbortController

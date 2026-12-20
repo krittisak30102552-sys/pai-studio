@@ -92,7 +92,9 @@ describe("Whisper timestamp fallback classification", () => {
 describe("transcript-only terminal result", () => {
   it("preserves a real transcript without claiming timing or emitting an error field", () => {
     const result = createPartialTranscriptMessage("ข้อความจริงจาก ASR", metadata, "No reliable timing evidence")
-    expect(result.type).toBe("partial-transcript")
+    if (result.type !== "partial-transcript") {
+      throw new Error("Expected a partial-transcript terminal event")
+    }
     expect(result.text).toBe("ข้อความจริงจาก ASR")
     expect(result.timingMode).toBe("unavailable")
     expect(result).not.toHaveProperty("error")
@@ -110,7 +112,9 @@ describe("single terminal success event", () => {
       timingMode: "unavailable",
       fallbackReason: "No reliable timestamp evidence",
     }, metadata)
-    expect(result.type).toBe("partial-transcript")
+    if (result.type !== "partial-transcript") {
+      throw new Error("Expected a partial-transcript terminal event")
+    }
     expect(result.text).toBe("ข้อความจาก ASR")
     expect(result.timingMode).toBe("unavailable")
     expect(result).not.toHaveProperty("error")
@@ -127,7 +131,9 @@ describe("single terminal success event", () => {
       fallbackReason: "cross attention unavailable",
     }, metadata)
 
-    expect(result.type).toBe("segment-transcribed")
+    if (result.type !== "segment-transcribed") {
+      throw new Error("Expected a segment-transcribed terminal event")
+    }
     expect(result.words).toEqual([])
     expect(result.segments).toHaveLength(1)
     expect(result.timingMode).toBe("segment")
@@ -142,7 +148,9 @@ describe("single terminal success event", () => {
       timingMode: "word",
     }, metadata)
 
-    expect(result.type).toBe("transcribed")
+    if (result.type !== "transcribed") {
+      throw new Error("Expected a transcribed terminal event")
+    }
     expect(result.words).toHaveLength(1)
     expect(result.segments).toEqual([])
     expect(result.timingMode).toBe("word")
