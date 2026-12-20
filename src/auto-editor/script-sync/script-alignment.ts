@@ -23,11 +23,44 @@ export function alignScriptToTranscript(input:AlignScriptOptions):ScriptAlignmen
   matchedScript.forEach((token,offset)=>{const s=parts[offset]?.start??start,e=parts[offset]?.end??end,ok=valid(s,e,input.duration);alignedByIndex.set(group.scriptIndexes[offset],{scriptTokenId:token.id,original:token.original,sourceStart:token.sourceStart,sourceEnd:token.sourceEnd,asrTokenIds:matchedAsr.map(x=>x.id),start:ok?s:null,end:ok?e:null,timingSource:!ok?"unresolved":estimated?"anchor-interpolated":"asr-word",matchStatus:group.status,similarity:group.similarity,estimated,needsReview:estimated||group.status==="approximate"});});
  }
  for(const mapping of segmentMappings.values()){
-  const scriptIndexes=[...mapping.scriptIndexes].sort((a,b)=>a-b),asrIndexes=[...mapping.asrIndexes].sort((a,b)=>a-b);if(!scriptIndexes.length||!asrIndexes.length)continue;
-  const segmentTokens=asrIndexes.map(i=>asrTokens[i]),start=Math.min(...segmentTokens.map(t=>t.start)),end=Math.max(...segmentTokens.map(t=>t.end)),matchedScript=scriptIndexes.map(i=>scriptTokens[i]),estimated=matchedScript.length>1,parts=estimated?estimateParts(matchedScript,start,end):[],status=statusForGroup(mapping.statuses);
-  matchedScript.forEach((token,offset)=>{const s=parts[offset]?.start??start,e=parts[offset]?.end??end,ok=valid(s,e,input.duration);alignedByIndex.set(scriptIndexes[offset],{scriptTokenId:token.id,original:token.original,sourceStart:token.sourceStart,sourceEnd:token.sourceEnd,asrTokenIds:segmentTokens.map(x=>x.id),start:ok?s:null,end:ok?e:null,timingSource:!ok?"unresolved":estimated?"segment-estimated":"asr-segment",matchStatus:status,similarity:mapping.statuses.includes("exact")?1:.9,estimated,needsReview:estimated||status==="approximate"});});
- }
- const alignedTokens=scriptTokens.map((token,index)=>alignedByIndex.get(index)??({scriptTokenId:token.id,original:token.original,sourceStart:token.sourceStart,sourceEnd:token.sourceEnd,asrTokenIds:[],start:null,end:null,timingSource:"unresolved",matchStatus:"unmatched",similarity:0,estimated:false,needsReview:true} as AlignedScriptToken));
+  const scriptIndexes=[...mapping.scriptIndexes].sort((a,b)=>a-b);
+  const asrIndexes=[...mapping.asrIndexes].sort((a,b)=>a-b);
+  if(!scriptIndexes.length||!asrIndexes.length)continue;
+
+  const matchedAsrTokens=asrIndexes.map(i=>asrTokens[i]);
+  const segmentIds=new Set(matchedAsrTokens.map(t=>t.segmentId).filter(Boolean));
+  const segmentTokens=asrTokens.filter(t=>
+    t.source==="asr-segment" && t.segmentId && segmentIds.has(t.segmentId)
+  );
+  const start=Math.min(...segmentTokens.map(t=>t.start));
+  const end=Math.max(...segmentTokens.map(t=>t.end));
+  const matchedScript=scriptIndexes.map(i=>scriptTokens[i]);
+  const hasUnmatchedTokensInSegment=segmentTokens.length>matchedAsrTokens.length;
+  const estimated=matchedScript.length>1 || hasUnmatchedTokensInSegment;
+  const parts=estimated?estimateParts(matchedScript,start,end):[];
+  const status=statusForGroup(mapping.statuses);
+
+  matchedScript.forEach((token,offset)=>{
+    const s=parts[offset]?.start??start;
+    const e=parts[offset]?.end??end;
+    const ok=valid(s,e,input.duration);
+    alignedByIndex.set(scriptIndexes[offset],{
+      scriptTokenId:token.id,
+      original:token.original,
+      sourceStart:token.sourceStart,
+      sourceEnd:token.sourceEnd,
+      asrTokenIds:segmentTokens.map(x=>x.id),
+      start:ok?s:null,
+      end:ok?e:null,
+      timingSource:!ok?"unresolved":estimated?"segment-estimated":"asr-segment",
+      matchStatus:status,
+      similarity:mapping.statuses.includes("exact")?1:.9,
+      estimated,
+      needsReview:estimated||status==="approximate",
+    });
+  });
+}
+const alignedTokens=scriptTokens.map((token,index)=>alignedByIndex.get(index)??({scriptTokenId:token.id,original:token.original,sourceStart:token.sourceStart,sourceEnd:token.sourceEnd,asrTokenIds:[],start:null,end:null,timingSource:"unresolved",matchStatus:"unmatched",similarity:0,estimated:false,needsReview:true} as AlignedScriptToken));
  const matched=alignedTokens.filter(t=>t.matchStatus!=="unmatched").length,timing=alignedTokens.filter(t=>t.start!==null&&t.end!==null).length,estimated=alignedTokens.filter(t=>t.estimated).length,total=alignedTokens.length,warnings:string[]=[];
  if(total-matched)warnings.push(`มีข้อความ ${total-matched} ส่วนที่ไม่พบในเสียงพากย์`);
  if(sequence.unmatchedAsrIndexes.length)warnings.push(`เสียงมีข้อความเพิ่ม ${sequence.unmatchedAsrIndexes.length} ส่วนที่ไม่มีในบทต้นฉบับ`);

@@ -1427,6 +1427,7 @@ export default function AutoEditor({
       const needsReview = job.mode === "script-sync" && (
         aligned.coverage < 0.9 ||
         aligned.unmatchedTokenCount > 0 ||
+        aligned.unmatchedTranscript.length > 0 ||
         aligned.numericMismatches.length > 0 ||
         aligned.timingCount < aligned.alignedTokens.length ||
         !blockValidation.valid

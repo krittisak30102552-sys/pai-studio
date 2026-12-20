@@ -13,4 +13,17 @@ describe("Thai script sync",()=>{it("keeps Thai digits and arithmetic signs",()=
  expect(captions.some(item=>item.text.includes("EXTRA"))).toBe(false);
  expect(r.alignedTokens.some(item=>item.original==="EXTRA"&&item.timingSource==="unresolved")).toBe(true);
 });
+it("marks a partial Script match inside a multi-token Segment as estimated and reviewable",()=>{
+ const r=alignScriptToTranscript({
+  originalScript:"วันนี้",
+  transcript:"วันนี้มี",
+  words:[],
+  segments:[{id:"seg-extra",text:"วันนี้มี",start:.2,end:2.2,source:"asr-segment"}],
+  duration:3,
+ });
+ expect(r.timingMode).toBe("segment");
+ expect(r.alignedTokens[0].estimated).toBe(true);
+ expect(r.alignedTokens[0].timingSource).toBe("segment-estimated");
+ expect(r.alignedTokens[0].needsReview).toBe(true);
+});
 it("clamps caption presets and custom settings",()=>{expect(CAPTION_PRESETS.tiktok.maxGraphemes).toBe(16);expect(CAPTION_PRESETS.natural.maxLines).toBe(2);const v=validateCaptionSettings({...createCaptionSettings("custom"),targetMaxWords:99,maxGraphemes:1,pauseThreshold:9});expect(v.targetMaxWords).toBe(12);expect(v.maxGraphemes).toBe(4);expect(v.pauseThreshold).toBe(1.5);});it("segments only evidence-backed tokens and validates ids and time windows",()=>{const r=alignScriptToTranscript({originalScript:"นี่คือข้อความทดสอบ",transcript:"นี่คือข้อความทดสอบ",words:[],segments:[{id:"s",text:"นี่คือข้อความทดสอบ",start:1.2,end:5.8,source:"asr-segment"}],duration:8});const c=createCaptionBlocks(r,CAPTION_PRESETS.natural);expect(c.length).toBeGreaterThan(0);expect(c.every(x=>x.estimated&&x.end<=5.8)).toBe(true);expect(validateCaptionBlocks(r,c).valid).toBe(true);});});
