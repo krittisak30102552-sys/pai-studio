@@ -12,6 +12,7 @@ import {
   splitScriptLines, uid, validateSubtitles
 } from './subtitles'
 import { deleteProject, listProjects, saveProject, type SavedProject } from './db'
+import AutoEditor from './AutoEditor'
 
 const defaultSettings: ProjectSettings = {
   width: 1080, height: 1920, fps: 60, fit: 'crop',
@@ -538,20 +539,14 @@ export default function App() {
 
   if (screen === 'home') {
     return (
-      <HomeScreen
-        projects={projects}
-        createProject={createProject}
-        restoreProject={restoreProject}
-        renameProject={async project => {
-          const name = window.prompt('ชื่อโปรเจกต์', project.name)
-          if (!name?.trim()) return
-          await saveProject({ ...project, name: name.trim(), updatedAt: Date.now() })
-          setProjects(await listProjects())
-        }}
-        deleteProject={async project => {
-          if (!window.confirm(`ลบ "${project.name}" หรือไม่?`)) return
-          await deleteProject(project.id)
-          setProjects(await listProjects())
+      <AutoEditor
+        onOpenProEditor={(renderedVideo) => {
+          createProject()
+          if (renderedVideo) {
+            const url = URL.createObjectURL(renderedVideo)
+            setMedia(prev => ({ ...prev, video: renderedVideo }))
+            setMediaUrls(prev => ({ ...prev, video: url }))
+          }
         }}
       />
     )
