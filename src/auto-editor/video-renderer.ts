@@ -241,7 +241,9 @@ export async function renderVideoWithSubtitles(options: RenderOptions): Promise<
     video.load()
     canvasStream?.getTracks().forEach(track => track.stop())
     audioStream?.getTracks().forEach(track => track.stop())
-    if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined)
+    // AudioContext lifetime belongs to the caller. AutoEditor reuses this context
+    // for repeat exports after caption edits; closing it here would break the next export.
+    // The owning component closes it when the editor is unmounted.
     URL.revokeObjectURL(videoUrl)
   }
 }
